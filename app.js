@@ -42,7 +42,7 @@
       prof: {
         xp: 0, created: t, started: { 1: t }, read: {}, days: {}, newDay: { d: "", n: 0 }, concepts: {}, mistakes: [], badges: {}, writing: [], bosses: {},
         stats: { sessions: 0, answers: 0, correct: 0, genderOk: 0, bestCombo: 0, perfect: 0, writes: 0, bossWins: 0, early: 0, night: 0 },
-        settings: { newPerDay: 8, sessionLen: 15, goal: 60, autoSay: true, strictCaps: false },
+        settings: { newPerDay: 8, sessionLen: 15, goal: 60, autoSay: true, strictCaps: false, voiceName: "", voiceRate: 0.95 },
       },
     };
   }
@@ -307,29 +307,69 @@
   }
 
   // ---------- speech ----------
+  // Voices come from the device/browser. They vary hugely in quality, so rank them: neural/"Natural"/Premium/Enhanced voices
+  // sound human; eSpeak, "Compact" and the macOS novelty voices (Eddy, Grandma, Rocko…) sound robotic.
+  const NOVELTY = /^(eddy|flo|grandma|grandpa|oma|opa|reed|rocko|sandy|shelley|albert|bad news|bahh|bells|boing|bubbles|cellos|good news|jester|organ|superstar|trinoids|whisper|wobble|zarvox|fred|junior|ralph|kathy)\b/i;
+  function voiceScore(v) {
+    const n = v.name || "";
+    let s = 0;
+    if (/natural|neural/i.test(n)) s += 100;
+    if (/premium/i.test(n)) s += 90;
+    if (/enhanced|erweitert|verbessert/i.test(n)) s += 70;
+    if (/siri/i.test(n)) s += 60;
+    if (/multilingual/i.test(n)) s += 10;
+    if (/online/i.test(n)) s += 30;
+    if (/^google/i.test(n)) s += 50;
+    if (/^(anna|petra|markus|yannick|helena|viktor)\b/i.test(n)) s += 20;
+    if (/espeak|compact|kompakt|robot/i.test(n)) s -= 80;
+    if (NOVELTY.test(n)) s -= 120;
+    if (/^microsoft (hedda|katja|stefan)\b/i.test(n) && !/online|natural/i.test(n)) s -= 20; // older Windows desktop voices
+    if (/^de[-_]DE/i.test(v.lang)) s += 8; else if (/^de/i.test(v.lang)) s += 3;
+    return s;
+  }
   const Speech = {
     ok: typeof window.speechSynthesis !== "undefined" && typeof window.SpeechSynthesisUtterance !== "undefined",
     voice: null,
+    voices: [],
     init() {
       if (!this.ok) { document.body.classList.add("no-speech"); return; }
-      const pickVoice = () => {
+      const load = () => {
         try {
-          const vs = speechSynthesis.getVoices();
-          this.voice = vs.find((v) => /^de[-_]DE/i.test(v.lang)) || vs.find((v) => /^de/i.test(v.lang)) || null;
-        } catch (e) { this.voice = null; }
+          this.voices = speechSynthesis.getVoices().filter((v) => /^de/i.test(v.lang)).sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
+        } catch (e) { this.voices = []; }
+        this.pick();
+        if (UI && UI.view === "profile" && document.getElementById("set-voice")) safeRender();
       };
-      pickVoice();
-      try { speechSynthesis.addEventListener("voiceschanged", pickVoice); } catch (e) { /* older browsers */ }
+      load();
+      try { speechSynthesis.addEventListener("voiceschanged", load); } catch (e) { /* older browsers */ }
+      // some browsers only fill the list a moment later and never fire voiceschanged
+      setTimeout(() => { if (!this.voices.length) load(); }, 700);
     },
+    pick() {
+      const want = S && S.prof && S.prof.settings.voiceName;
+      this.voice = (want && this.voices.find((v) => v.name === want)) || this.voices[0] || null;
+    },
+    best() { return this.voices[0] || null; },
+    natural(v) { return !!v && voiceScore(v) >= 50; },
     hasVoice() { return !!this.voice; },
-    say(t) {
+    say(t, opts, voice) {
       if (!this.ok || !t) return;
       try {
         speechSynthesis.cancel();
+        const v = voice || this.voice;
         const u = new SpeechSynthesisUtterance(t);
-        u.lang = "de-DE";
-        if (this.voice) u.voice = this.voice;
-        u.rate = 0.88;
+        u.lang = (v && v.lang) || "de-DE";
+        if (v) u.voice = v;
+        const r = S && S.prof ? +S.prof.settings.voiceRate : 0;
+        u.rate = (opts && opts.rate) || r || 0.95;
+        u.pitch = 1;
+        // online voices such as "Google Deutsch" fail without internet; say it again with the best voice on this device
+        if (v && v.localService === false && !voice) {
+          u.onerror = (ev) => {
+            const local = this.voices.find((x) => x.localService);
+            if (local && ev.error !== "interrupted" && ev.error !== "canceled") this.say(t, opts, local);
+          };
+        }
         speechSynthesis.speak(u);
       } catch (e) { /* ignore */ }
     },
@@ -1321,6 +1361,18 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
       return `<div class="fc-col" title="${i ? WD[d.getDay()] : "Heute"}: ${c} card${c === 1 ? "" : "s"} due"><span class="fc-n">${c}</span><div class="fc-bar ${c ? "" : "zero"}" style="height:${Math.round((c / max) * 82)}%"></div><span class="fc-d">${i ? WD2[d.getDay()] : "heute"}</span></div>`;
     }).join("")}</div>`;
   }
+  const VOICE_SAMPLE = "Guten Morgen! Ich heiße Anna und ich wohne in Berlin. Wie geht es dir?";
+  function voiceFields(set) {
+    if (!Speech.ok) return "";
+    const vs = Speech.voices, cur = Speech.voice, best = Speech.best();
+    const lbl = (v) => `${esc(v.name.replace(/\s*\((Deutsch|German)[^)]*\)\s*$/i, ""))}${/^de[-_](AT|CH)/i.test(v.lang) ? (/AT/i.test(v.lang) ? " · Österreich" : " · Schweiz") : ""}${v === best ? " ★ most natural" : ""}`;
+    const sel = vs.length ? `<select id="set-voice" data-set="voiceName" style="flex:1;min-width:0;width:100%"><option value="" ${!set.voiceName || !vs.some((v) => v.name === set.voiceName) ? "selected" : ""}>Automatic${best ? ` (${esc(best.name.replace(/\s*\((Deutsch|German)[^)]*\)\s*$/i, ""))})` : ""}</option>${vs.map((v) => `<option value="${esc(v.name)}" ${set.voiceName === v.name ? "selected" : ""}>${lbl(v)}</option>`).join("")}</select>`
+      : `<span class="muted small">Looking for German voices on this device…</span>`;
+    const tip = cur && Speech.natural(cur) ? "Voices come from your device, so the list differs between computers and phones."
+      : `Only basic voices were found on this device. For a much more natural voice: on Mac or iPhone, go to System Settings → Accessibility → Spoken Content → System voice → Manage voices, and download a German <b>Premium</b> or <b>Enhanced</b> voice (Anna, Petra or Markus). On Windows, open this page in Microsoft Edge to get its "Natural" German voices (Katja, Conrad, Amala). In Chrome, pick "Google Deutsch". Then reload the page.`;
+    return `<div class="field"><label for="set-voice">German voice</label><div class="row" style="flex-wrap:nowrap">${sel}<button class="btn btn-sm" data-say="${esc(VOICE_SAMPLE)}" type="button"><span class="i-say"></span>Test</button></div><span class="help">${tip}</span></div>
+          <div class="field"><label for="set-rate">Speaking speed</label><select id="set-rate" data-set="voiceRate">${[[0.75, "Slow"], [0.85, "A bit slower"], [0.95, "Natural"], [1.05, "Quick"]].map(([v, l]) => `<option value="${v}" ${+set.voiceRate === v ? "selected" : ""}>${l}</option>`).join("")}</select><span class="help">Very slow speech sounds more robotic; "Natural" usually sounds best.</span></div>`;
+  }
   function viewProfile() {
     const p = S.prof, lv = level(p.xp), set = p.settings;
     const acc = p.stats.answers ? Math.round((p.stats.correct / p.stats.answers) * 100) : 0;
@@ -1356,6 +1408,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
         <div class="settings">
           <div class="field"><label for="set-new">New cards per day</label><select id="set-new" data-set="newPerDay">${opt("newPerDay", [3, 5, 8, 12, 20])}</select><span class="help">Fewer new cards means fewer reviews later.</span></div>
           <div class="field"><label for="set-len">Session length</label><select id="set-len" data-set="sessionLen">${opt("sessionLen", [10, 15, 25, 40], ["10 cards", "15 cards", "25 cards", "40 cards"])}</select><span class="help">Cards you miss come back within the session too.</span></div>
+          ${voiceFields(set)}
           <div class="field"><label for="set-goal">Daily goal</label><select id="set-goal" data-set="goal">${opt("goal", [30, 60, 100, 150], ["30 XP · relaxed", "60 XP · regular", "100 XP · serious", "150 XP · intense"])}</select></div>
           <div class="stack" style="gap:10px">
             <label class="check"><input type="checkbox" data-set="autoSay" ${set.autoSay ? "checked" : ""}><span>Read German answers aloud${Speech.ok ? (Speech.hasVoice() ? "" : " <span class=\"muted small\">(no German voice found on this device; a default voice is used)</span>") : " <span class=\"muted small\">(not supported in this browser)</span>"}</span></label>
@@ -1670,8 +1723,9 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     const t = ev.target;
     if (t.dataset && t.dataset.set) {
       const k = t.dataset.set;
-      S.prof.settings[k] = t.type === "checkbox" ? t.checked : +t.value;
+      S.prof.settings[k] = t.type === "checkbox" ? t.checked : k === "voiceName" ? t.value : +t.value;
       Store.touch("profile");
+      if (k === "voiceName" || k === "voiceRate") { Speech.pick(); Speech.say(VOICE_SAMPLE); }
       renderTop();
       toast("Setting saved.");
     } else if (t.id === "fu") { UI.fu = t.value; refreshDeck(); }
@@ -1719,8 +1773,8 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     };
   }
   function start(data) {
-    Speech.init();
     S = normalize(Store.loadLocal());
+    Speech.init();
     rebuild();
     const d = data || {};
     if (d.view && d.view !== "session") { UI.view = d.view; UI.lessonU = d.lessonU || 1; }
