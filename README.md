@@ -26,7 +26,9 @@ Or, without root, from this folder:
 
 Pick one. Both serve the app at the same address, so they share your progress. A home-folder launcher hides the package's launcher entry, so run `./install_app.sh --uninstall` after installing the package.
 
-The launcher (`deutschheft.sh`) starts `serve_app.py`, a tiny local server on `127.0.0.1:47613` that quits after a minute idle. It then opens the app in a Chrome app window. The app also keeps an offline copy of itself (service worker), so it still opens if the server isn't running. Keep the port as it is: Chrome stores your progress per address.
+By default `./install_app.sh` makes the launcher open the **Claude version** in its own window, so it loads your account progress every time. That needs internet and Chrome signed in to claude.ai. Run `./install_app.sh --offline` to have it open the local copy instead, as described below.
+
+The offline launcher (`deutschheft.sh`) starts `serve_app.py`, a tiny local server on `127.0.0.1:47613` that quits after a minute idle. It then opens the app in a Chrome app window. The app also keeps an offline copy of itself (service worker), so it still opens if the server isn't running. Keep the port as it is: Chrome stores your progress per address.
 
 ### Where your progress lives
 
