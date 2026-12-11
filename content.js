@@ -1,6 +1,6 @@
-/* Deutschheft — A1 course content.
+/* Deutschheft — course content, level A1, and the registries that the A2 and B1 files add to.
    Vocabulary, gender rules, grammar skills, lessons, sentence banks and writing tasks.
-   Loaded before engine.js; exposes globalThis.DH_CONTENT. */
+   Loaded first (then content-a2.js, content-b1.js, engine.js); exposes globalThis.DH_CONTENT. */
 (function (root) {
   "use strict";
 
@@ -110,9 +110,9 @@
   P(2, "Freut mich!", "Nice to meet you!", { note: "Short for Es freut mich — 'it pleases me'.", ex: ["Ich bin Tom. — Freut mich! Ich bin Anna.", "I'm Tom. — Nice to meet you! I'm Anna."] });
 
   // Unit 3 — Der, die, das
-  N(3, "der Tisch", "-e", "table", "home thing", { ex: ["Der Tisch ist neu.", "The table is new."] });
-  N(3, "der Stuhl", "¨-e", "chair", "home thing", { ex: ["Wir brauchen vier Stühle.", "We need four chairs."] });
-  N(3, "das Bett", "-en", "bed", "home thing", { ex: ["Das Bett ist zu klein.", "The bed is too small."] });
+  N(3, "der Tisch", "-e", "table", "home thing furn", { ex: ["Der Tisch ist neu.", "The table is new."] });
+  N(3, "der Stuhl", "¨-e", "chair", "home thing furn", { ex: ["Wir brauchen vier Stühle.", "We need four chairs."] });
+  N(3, "das Bett", "-en", "bed", "home thing furn", { ex: ["Das Bett ist zu klein.", "The bed is too small."] });
   N(3, "die Lampe", "-n", "lamp", "home thing", { r: "e", ex: ["Ich kaufe eine Lampe.", "I'm buying a lamp."] });
   N(3, "das Fenster", "-", "window", "home", { ex: ["Das Fenster ist offen.", "The window is open."] });
   N(3, "die Tür", "-en", "door", "home", { ex: ["Die Tür ist offen.", "The door is open."] });
@@ -121,8 +121,8 @@
   N(3, "das Zimmer", "-", "room", "home place in", { ex: ["Mein Zimmer ist klein, aber schön.", "My room is small but nice."] });
   N(3, "die Küche", "-n", "kitchen", "home place in", { r: "e", ex: ["Die Küche ist sehr groß.", "The kitchen is very big."] });
   N(3, "das Bad", "¨-er", "bathroom; bath", "home place in", { ex: ["Das Bad ist neu.", "The bathroom is new."] });
-  N(3, "der Schrank", "¨-e", "cupboard, wardrobe", "home thing", { ex: ["Der Schrank ist zu groß.", "The wardrobe is too big."] });
-  N(3, "das Sofa", "-s", "sofa", "home thing", { ex: ["Das Sofa ist alt, aber bequem.", "The sofa is old but comfortable."] });
+  N(3, "der Schrank", "¨-e", "cupboard, wardrobe", "home thing furn", { ex: ["Der Schrank ist zu groß.", "The wardrobe is too big."] });
+  N(3, "das Sofa", "-s", "sofa", "home thing furn", { ex: ["Das Sofa ist alt, aber bequem.", "The sofa is old but comfortable."] });
   N(3, "der Computer", "-", "computer", "thing", { r: "er", ex: ["Mein Computer ist kaputt.", "My computer is broken."] });
   N(3, "das Handy", "-s", "mobile phone", "thing", { note: "A German-made 'English' word — English speakers don't call a phone a handy!", ex: ["Wo ist mein Handy?", "Where is my phone?"] });
   N(3, "das Buch", "¨-er", "book", "thing", { ex: ["Das Buch ist sehr gut.", "The book is very good."] });
@@ -591,6 +591,12 @@
     ling: { g: "der", tag: "-ling", text: "Nouns ending in <b>-ling</b> are always masculine.", ex: "der Frühling, der Lehrling" },
     ismus: { g: "der", tag: "-ismus", text: "Nouns ending in <b>-ismus</b> are always masculine.", ex: "der Tourismus" },
     or: { g: "der", tag: "-or", text: "Nouns ending in <b>-or</b> are usually masculine.", ex: "der Motor, der Doktor" },
+    ig: { g: "der", tag: "-ig / -ich", text: "Nouns ending in <b>-ig</b> or <b>-ich</b> are masculine.", ex: "der Honig, der König, der Teppich" },
+    ur: { g: "die", tag: "-ur", text: "Nouns ending in <b>-ur</b> are feminine.", ex: "die Natur, die Kultur, die Temperatur" },
+    enz: { g: "die", tag: "-enz / -anz", text: "Nouns ending in <b>-enz</b> or <b>-anz</b> are feminine.", ex: "die Konferenz, die Distanz" },
+    nis: { g: "das", tag: "-nis", text: "Most nouns ending in <b>-nis</b> are neuter (a few, like die Erlaubnis, are feminine).", ex: "das Ergebnis, das Zeugnis" },
+    tum: { g: "das", tag: "-tum", text: "Nouns ending in <b>-tum</b> are neuter (except der Irrtum and der Reichtum).", ex: "das Eigentum, das Wachstum" },
+    "ex-nis": { g: "die", tag: "exception", text: "Most -nis nouns are neuter, but this one is <b>feminine</b>: learn it by heart.", ex: "die Erlaubnis, die Kenntnis" },
     alc: { g: "der", tag: "alcohol", text: "Alcoholic drinks are masculine, except das Bier.", ex: "der Wein, der Wodka" },
     weather: { g: "der", tag: "weather", text: "Weather words like rain, snow and wind are masculine.", ex: "der Regen, der Schnee" },
     sex: { g: null, tag: "people", text: "For people, the grammatical gender usually follows natural gender.", ex: "der Vater, die Mutter" },
@@ -1310,5 +1316,50 @@
     },
   ];
 
-  root.DH_CONTENT = { V, DEMO, RULES, SKILLS, CONCEPTS, ORDER, WQ, IMP, KONJ, WRITE, UNITS };
+  // ---------- levels (the sections of the path) ----------
+  // Units are numbered straight through; a level owns the units from..to. The A2 and B1 units live in their own files.
+  const LEVELS = [
+    { id: "A1", de: "Anfänger", en: "Beginner", from: 1, to: 13,
+      can: "Introduce yourself, order food, ask the way, talk about your family and your day, and say what you did yesterday, in short simple sentences." },
+    { id: "A2", de: "Grundlagen", en: "Elementary", from: 14, to: 22,
+      can: "Describe your home, trips and plans, give reasons with weil and dass, compare things, make polite requests and handle everyday situations." },
+    { id: "B1", de: "Mittelstufe", en: "Intermediate", from: 23, to: 31,
+      can: "Tell stories in the past, describe people and things with relative clauses, talk about wishes and what-ifs, argue for an opinion and follow the main points of everyday texts." },
+  ];
+
+  // ---------- registries for the later levels ----------
+  // Simple past (Präteritum) of the irregular A1 verbs: the ich / er form. Regular verbs are derived (machen → machte).
+  // Later verbs carry it on the entry itself: Vb(23, "ziehen", …, { pt: "zog" }).
+  const PT = {
+    sein: "war", haben: "hatte", heißen: "hieß", kommen: "kam", verstehen: "verstand", finden: "fand", schreiben: "schrieb", kennen: "kannte",
+    wissen: "wusste", essen: "aß", trinken: "trank", nehmen: "nahm", sprechen: "sprach", lesen: "las", sehen: "sah", schlafen: "schlief",
+    fahren: "fuhr", laufen: "lief", treffen: "traf", helfen: "half", geben: "gab", vergessen: "vergaß", gehen: "ging", aufstehen: "stand",
+    anrufen: "rief", fernsehen: "sah", anfangen: "fing", mitkommen: "kam", ankommen: "kam", können: "konnte", müssen: "musste",
+    wollen: "wollte", dürfen: "durfte", sollen: "sollte", mögen: "mochte", schwimmen: "schwamm", singen: "sang", fliegen: "flog",
+    bleiben: "blieb", tragen: "trug", anziehen: "zog", gefallen: "gefiel", wehtun: "tat", liegen: "lag",
+  };
+  for (const e of V) if (e.t === "v" && PT[e.de] && !e.pt) e.pt = PT[e.de];
+
+  /* How the later levels describe their drills. A skill lists concepts; each concept gets its exercises from one of these.
+
+     BANK[concept] = { title, why: { key: html }, opt: { word: html }, note: html, items: [ … ] }
+       cloze    ["Ich bleibe zu Hause, weil ich krank {bin}.", "English", "hint", "whyKey"]
+                gaps in {braces}; alternatives inside one gap are separated by |
+       choice   ["Ich bleibe zu Hause, ___ ich krank bin.", "English", ["weil", "dass", "wenn"], "whyKey"]
+                the first option is the right one; opt explains each word when it was the wrong pick
+       rewrite  ["→ Join the sentences with weil", "Ich lerne Deutsch. Ich wohne in Berlin.", ["Ich lerne Deutsch, weil ich in Berlin wohne."], "whyKey"]
+       whyKey names an entry of why; anything else is shown as the explanation itself. note is added to every explanation.
+
+     FORMS[concept] = { title, hint, note, sets: [{ inf, en, forms: [ich, du, er, wir, ihr, sie], pres: [the six present forms, optional], comps: ["rest of the sentence", …] }] }
+       builds "Subject ___ rest." for a random subject; every comp must work with every subject (ich, du, er, wir, ihr, sie, Paul …).
+
+     ORDER[key] holds word-order drills as before: [English, "chunk|chunk|…", punctuation, optional [other accepted orders]].
+       For keys from the later levels, a chunk starting with * is a verb slot (highlighted in the explanation, the * is not shown),
+       and ORDER_RULE[key] is the sentence that explains the order. */
+  const BANK = {}, FORMS = {}, ORDER_RULE = {};
+
+  // Helpers the level files share with this one.
+  const H = { say, g, exl, tbl, brk, tip, warn, N, Vb, W, P };
+
+  root.DH_CONTENT = { V, DEMO, RULES, SKILLS, CONCEPTS, ORDER, WQ, IMP, KONJ, WRITE, UNITS, LEVELS, PT, BANK, FORMS, ORDER_RULE, H };
 })(typeof window !== "undefined" ? window : globalThis);

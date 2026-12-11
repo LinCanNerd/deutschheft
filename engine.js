@@ -96,12 +96,17 @@
     const i = s.lastIndexOf(a);
     return i < 0 ? s : s.slice(0, i) + b + s.slice(i + a.length);
   }
+  // Reflexive verbs are listed with sich (sich freuen); they conjugate like the bare verb.
+  const REFL = { acc: ["mich", "dich", "sich", "uns", "euch", "sich"], dat: ["mir", "dir", "sich", "uns", "euch", "sich"] };
+  const needsE = (stem) => /[td]$/.test(stem) || /[bcdfgkpqstvwxyzß][mn]$/.test(stem);
   function verbInfo(v) {
+    const refl = /^sich /.test(v.de);
+    const bare = refl ? v.de.slice(5) : v.de;
     const sep = v.sep || "";
-    const base = sep ? v.de.slice(sep.length) : v.de;
+    const base = sep ? bare.slice(sep.length) : bare;
     const stem = base.endsWith("en") ? base.slice(0, -2) : base.slice(0, -1);
-    if (v.f) return { forms: v.f.slice(), cls: v.k === "mod" ? "mod" : v.k ? "stem" : "irr", stem, base, sep };
-    const needE = /[td]$/.test(stem) || /[bcdfgkpqstvwxyzß][mn]$/.test(stem);
+    if (v.f) return { forms: v.f.slice(), cls: v.k === "mod" ? "mod" : v.k ? "stem" : "irr", stem, base, sep, refl, bare };
+    const needE = needsE(stem);
     const sEnd = /(s|ß|z|x)$/.test(stem);
     let st2 = stem;
     if (v.k === "e>i") st2 = replaceLast(stem, "e", "i");
@@ -118,14 +123,27 @@
       er = stem + (needE ? "et" : "t");
     }
     const forms = [stem + "e", du, er, base, stem + (needE ? "et" : "t"), base];
-    return { forms, cls: changed ? "stem" : needE ? "et" : sEnd ? "s" : "reg", stem, st2, base, sep };
+    return { forms, cls: changed ? "stem" : needE ? "et" : sEnd ? "s" : "reg", stem, st2, base, sep, refl, bare };
+  }
+  // Simple past: [ich, du, er, wir, ihr, sie]. Regular verbs add -te; irregular ones carry their ich form in v.pt.
+  function pretInfo(v) {
+    if (v.de === "sein") return { forms: ["war", "warst", "war", "waren", "wart", "waren"], cls: "strong", alt: {} };
+    const i = v.info || verbInfo(v);
+    let ich = v.pt, cls;
+    if (!ich) { ich = i.stem + (needsE(i.stem) ? "ete" : "te"); cls = "weak"; }
+    else cls = /te$/.test(ich) ? "mixed" : "strong";
+    if (cls !== "strong") return { forms: [ich, ich + "st", ich, ich + "n", ich + "t", ich + "n"], cls, alt: {} };
+    const e = /[td]$/.test(ich), sib = /(s|ß|z)$/.test(ich);
+    // du fandest / fandst and du aßest / aßt are both in use
+    return { forms: [ich, ich + (e || sib ? "est" : "st"), ich, ich + "en", ich + (e ? "et" : "t"), ich + "en"], cls, alt: e ? { 1: ich + "st" } : sib ? { 1: ich + "t" } : {} };
   }
   function ppInfo(v) {
     if (!v.pp) return null;
     let cls;
-    if (/ieren$/.test(v.de)) cls = "ieren";
+    const de = v.de.replace(/^sich /, "");
+    if (/ieren$/.test(de)) cls = "ieren";
     else if (v.sep) cls = "sep";
-    else if (!v.pp.startsWith("ge") && /^(be|ver|er|ent|emp|zer)/.test(v.de)) cls = "insep";
+    else if (!v.pp.startsWith("ge") && /^(be|ver|er|ent|emp|zer|miss)/.test(de)) cls = "insep";
     else if (v.pp.endsWith("t")) cls = "weak";
     else cls = "strong";
     return { pp: v.pp, aux: v.aux === "s" ? "sein" : "haben", cls };
@@ -140,7 +158,8 @@
   }
   function classNote(v, p) {
     const i = v.info;
-    const sepNote = i.sep ? ` Separable: in a sentence the prefix <b>${esc(i.sep)}</b> goes to the end (ich ${esc(i.forms[0])} … ${esc(i.sep)}).` : "";
+    const sepNote = (i.sep ? ` Separable: in a sentence the prefix <b>${esc(i.sep)}</b> goes to the end (ich ${esc(i.forms[0])} … ${esc(i.sep)}).` : "") +
+      (i.refl ? ` Reflexive: the pronoun changes with the person (ich … ${REFL[v.refl || "acc"][0]}, du … ${REFL[v.refl || "acc"][1]}, er … sich).` : "");
     switch (i.cls) {
       case "reg": return `<p>Regular: stem <b>${esc(i.stem)}</b> + the ending.${sepNote}</p>`;
       case "et": return `<p>The stem <b>${esc(i.stem)}</b> ends in ${/[td]$/.test(i.stem) ? "-t or -d" : "a consonant + n"}, so du, er/sie/es and ihr get an extra <b>-e-</b>: du ${esc(i.forms[1])}, er ${esc(i.forms[2])}.${sepNote}</p>`;
@@ -158,6 +177,7 @@
       let shown = esc(f);
       if (!v.f && f.startsWith(i.stem) && f !== i.base) shown = esc(i.stem) + "<mark>" + esc(f.slice(i.stem.length)) + "</mark>";
       else if (!v.f && f !== i.base) shown = "<mark>" + esc(f) + "</mark>";
+      if (i.refl) shown += " " + REFL[v.refl || "acc"][k];
       if (i.sep) shown += " … " + esc(i.sep);
       return `<tr class="${k === hl ? "hl" : ""}"><th scope="row">${P_LABEL[k]}</th><td>${shown}</td></tr>`;
     });
@@ -369,7 +389,7 @@
     if (ex.orders.some((o) => o.join("|") === chunks.join("|"))) { res.verdict = "correct"; return res; }
     const last = canon.length - 1;
     const sameFrame = chunks[0] === canon[0] && chunks[1] === canon[1] && (!ex.bracket || chunks[last] === canon[last]);
-    if (sameFrame && chunks.length === canon.length) {
+    if (sameFrame && !ex.exact && chunks.length === canon.length) {
       res.verdict = "almost"; res.mark = "Sb";
       res.notes.push("The verb positions are right. Only the middle is in an unusual order: German usually puts the time first, then the rest.");
       return res;
@@ -465,13 +485,15 @@
       e.cats = new Set(String(e.c || "").split(/\s+/).filter(Boolean));
     } else if (e.t === "v") {
       e.info = verbInfo(e);
+      if (e.info.refl) e.refl = e.refl || "acc";
       e.ppi = ppInfo(e);
     }
     e.gap = contextTarget(e);
     return e;
   }
   const VOCAB = C.V.map((e) => enrich(Object.assign({}, e, { id: "v:" + slug(e.de) })));
-  const DEMO = C.DEMO.map((e) => enrich(Object.assign({}, e)));
+  // rule-practice extras that have since become real vocabulary are dropped from the "new word" pool
+  const DEMO = C.DEMO.filter((d) => !C.V.some((e) => e.de === d.de)).map((e) => enrich(Object.assign({}, e)));
   const NOUNS = VOCAB.filter((e) => e.t === "n");
   const VERBS = VOCAB.filter((e) => e.t === "v");
   const SKILL_BY_ID = Object.fromEntries(C.SKILLS.map((s) => [s.id, s]));
@@ -519,7 +541,8 @@
       h += ruleBox(e);
     } else if (e.t === "v") {
       if (!e.custom) h += conjTable(e, opts.hl) + classNote(e, opts.hl);
-      if (e.ppi) h += `<div class="wc-row"><span class="k">Perfekt</span><span>${e.ppi.aux === "sein" ? "ist" : "hat"} ${esc(e.pp)}</span></div>`;
+      if (e.ppi) h += `<div class="wc-row"><span class="k">Perfekt</span><span>${e.ppi.aux === "sein" ? "ist" : "hat"} ${e.refl ? "sich " : ""}${esc(e.pp)}</span></div>`;
+      if (e.pt) h += `<div class="wc-row"><span class="k">Präteritum</span><span>er ${esc(e.pt)}${e.refl ? " sich" : ""}${e.sep ? " … " + esc(e.sep) : ""} <span class="muted small">(simple past)</span></span></div>`;
     }
     if (e.note) h += `<p class="note">${esc(e.note)}</p>`;
     if (e.ex && e.ex[0]) h += `<div class="wc-ex">${say(e.ex[0])}<span class="en">${esc(e.ex[1] || "")}</span></div>`;
@@ -662,7 +685,7 @@
   function produceEx(card, ctx, listen) {
     const e = card.e;
     const isN = e.t === "n";
-    const hint = isN ? (e.plOnly ? "noun, plural only: include die" : "noun: include der, die or das") : e.t === "v" ? "verb: the infinitive" : "";
+    const hint = isN ? (e.plOnly ? "noun, plural only: include die" : "noun: include der, die or das") : e.t === "v" ? (e.refl ? "reflexive verb: sich + the infinitive" : "verb: the infinitive") : "";
     const ex = {
       kind: "type", card: card.id, tag: typeLabel(e), concepts: isN ? nounConcepts(e) : [], xp: listen ? 12 : 10,
       title: listen ? "Listen and type what you hear" : "Type it in German",
@@ -775,8 +798,8 @@
     };
   }
   function genConj(ctx, classes, only) {
-    let pool = VERBS.filter((v) => v.c && !v.nc && !v.sep && classes.includes(v.info.cls) && (!only || only.includes(v.de)));
-    if (!pool.length) pool = VERBS.filter((v) => v.c && !v.nc && !v.sep && v.info.cls === "reg");
+    let pool = VERBS.filter((v) => v.c && !v.nc && !v.sep && !v.refl && classes.includes(v.info.cls) && (!only || only.includes(v.de)));
+    if (!pool.length) pool = VERBS.filter((v) => v.c && !v.nc && !v.sep && !v.refl && v.info.cls === "reg");
     const v = pick(prefer(pool, ctx, 2));
     const sj = pickSubject(v.info.cls === "stem" ? [1, 2] : null, v.c);
     const form = v.info.forms[sj.p];
@@ -790,14 +813,14 @@
         const u = (vals[0] || "").toLowerCase();
         const k = v.info.forms.findIndex((f) => f.toLowerCase() === u);
         if (k >= 0 && k !== sj.p) res.notes.push(`<b>${esc(vals[0])}</b> is the ${P_LABEL[k]} form. You need ${P_LABEL[sj.p]}.`);
-        else if (v.info.cls === "stem" && v.info.stem + (v.info.forms[sj.p].slice(v.info.st2.length)) === u)
+        else if (v.info.cls === "stem" && v.info.st2 && v.info.stem + (v.info.forms[sj.p].slice(v.info.st2.length)) === u)
           res.notes.push(`Right ending, but the vowel changes for ${P_LABEL[sj.p]}: <b>${esc(form)}</b>.`);
       },
       explain: () => `<p>${subjWho(sj)}</p>` + classNote(v, sj.p) + conjTable(v, sj.p) + lessonLink(concept),
     };
   }
   function genSep(ctx) {
-    const v = pick(prefer(VERBS.filter((x) => x.sep && x.c), ctx, 2));
+    const v = pick(prefer(VERBS.filter((x) => x.sep && x.c && !x.refl), ctx, 2));
     const sj = pickSubject(null, v.c);
     const form = v.info.forms[sj.p];
     const parts = [cap(sj.s) + " ", null, " " + v.c + " ", null, "."];
@@ -876,7 +899,7 @@
     { s: "Das Geschenk ist von {X}.", type: "poss", prep: "von", pool: (n) => has(n, "fam") && has(n, "person") && !n.plOnly },
     { s: "Ich komme aus {X}.", type: "def", prep: "aus", pool: (n) => has(n, "in") && has(n, "place") },
   ];
-  const HINT_WORD = { def: "the", indef: "a", neg: "no", poss: "my", zu: "to the", in: "in the" };
+  const HINT_WORD = { def: "the", indef: "a", neg: "no", poss: "my", zu: "to the", in: "in the", ina: "into the", an: "at the", ana: "to the" };
   const PREP_WHY = {
     mit: "<b>mit</b> always takes the dative.", zu: "<b>zu</b> always takes the dative, and zu + dem = <b>zum</b>, zu + der = <b>zur</b>.",
     in: "<b>in</b> + dative answers 'where?' (wo?). in + dem = <b>im</b>.", bei: "<b>bei</b> always takes the dative (bei meinem Bruder = at my brother's).",
@@ -902,27 +925,40 @@
     if (type === "poss") return possForm("mein", cas, gk);
     if (type === "zu") return gk === "die" ? "zur" : "zum";
     if (type === "in") return gk === "die" ? "in der" : "im";
+    if (type === "ina") return gk === "die" ? "in die" : gk === "der" ? "in den" : "ins";
+    if (type === "an") return gk === "die" ? "an der" : "am";
+    if (type === "ana") return gk === "die" ? "an die" : gk === "der" ? "an den" : "ans";
     return ART[cas][type][gk];
   }
+  // the long forms are correct too: in dem Kino, an das Fenster
+  const LONG_FORM = { im: "in dem", ins: "in das", am: "an dem", ans: "an das" };
+  const FUSED = new Set(["zu", "in", "ina", "an", "ana"]);
   function caseEx(ctx, t, cas, concept = cas === "dat" ? "dat" : "acc") {
     const pool = prefer(NOUNS.filter((n) => !n.demo && t.pool(n)), ctx, 3);
     const n = pick(pool);
     const form = caseForm(cas, t.type, n.gk);
     const atStart = t.s.startsWith("{");
-    const [pre, post] = t.s.split(/\{[XZI]\}/);
+    const [pre, post] = t.s.split(/\{[A-Z]\}/);
     const parts = [pre, null, " " + n.word + post];
     const shownForm = atStart ? cap(form) : form;
-    const nomForm = t.type === "poss" ? possForm("mein", "nom", n.gk) : t.type === "zu" || t.type === "in" ? ART.nom.def[n.gk] : ART.nom[t.type][n.gk];
-    const tableType = t.type === "zu" || t.type === "in" ? "def" : t.type;
+    const fused = FUSED.has(t.type);
+    const nomForm = t.type === "poss" ? possForm("mein", "nom", n.gk) : fused ? ART.nom.def[n.gk] : ART.nom[t.type][n.gk];
+    const tableType = fused ? "def" : t.type;
+    // two-way prepositions: the same gap in the other case (wo? ↔ wohin?)
+    const twin = t.two ? caseForm(cas === "acc" ? "dat" : "acc", t.type, n.gk) : null;
     return {
-      kind: "cloze", tag: label(concept), title: cas === "dat" ? "Dative: fill in the gap" : "Fill in the article", concepts: [concept, "gender"], xp: 8, parts,
-      blanks: [{ accepts: [form] }], strict: true, hints: [HINT_WORD[t.type], n.en],
+      kind: "cloze", tag: label(concept), title: t.two ? "Wo or wohin? Fill in the gap" : cas === "dat" ? "Dative: fill in the gap" : "Fill in the article", concepts: [concept, "gender"], xp: 8, parts,
+      blanks: [{ accepts: [form, ...(LONG_FORM[form] ? [LONG_FORM[form]] : [])] }], strict: true, hints: [HINT_WORD[t.type], n.en],
       solution: filledSentence(parts, [shownForm]), sayAfter: plainSentence(parts, [shownForm]), plain: plainSentence(parts, ["___"]) + ` (${HINT_WORD[t.type]})`,
       diagnose: (vals, res) => {
         const u = (vals[0] || "").toLowerCase().trim();
-        const nomRight = (t.type === "zu" || t.type === "in") ? null : (t.type === "poss" ? possForm("mein", "nom", n.gk) : ART.nom[t.type][n.gk]);
+        const nomRight = fused ? null : (t.type === "poss" ? possForm("mein", "nom", n.gk) : ART.nom[t.type][n.gk]);
         const sameCaseOther = ["der", "die", "das", "pl"].filter((g) => g !== n.gk && caseForm(cas, t.type, g).toLowerCase() === u);
-        if (cas !== "nom" && nomRight && u === nomRight.toLowerCase() && nomRight !== form) {
+        if (twin && twin !== form && (u === twin.toLowerCase() || u === (LONG_FORM[twin] || ""))) {
+          res.notes.push(cas === "acc" ? `<b>${esc(vals[0])}</b> is the dative, which answers wo? (where something is). Here something moves to a new place (wohin?), so you need the accusative.` :
+            `<b>${esc(vals[0])}</b> is the accusative, which answers wohin? (where something moves to). Here nothing changes place (wo?), so you need the dative.`);
+          res.cr.gender = true;
+        } else if (cas !== "nom" && nomRight && u === nomRight.toLowerCase() && nomRight !== form) {
           res.notes.push(`<b>${esc(vals[0])}</b> is the nominative. Here you need the ${CASE_LABEL[cas]}.`);
           res.cr.gender = true;
         } else if (sameCaseOther.length) {
@@ -937,10 +973,11 @@
         const why = t.why || (t.prep ? PREP_WHY[t.prep] : `<b>${esc(t.v)}</b> takes a direct object (<i>${esc(t.q)}</i>), so the noun is in the <b>accusative</b>.`);
         let change;
         if (cas === "nom") change = `Nominative is the basic form: <mark>${esc(form)}</mark>.`;
+        else if (cas === "acc" && fused) change = `Accusative ${G_LABEL[n.gk].split(" ")[0]}: ${t.type === "ina" ? "in" : "an"} + ${esc(ART.acc.def[n.gk])} = <mark>${esc(form)}</mark>.`;
         else if (cas === "acc") change = n.gk === "der" ? `Masculine is the only gender that changes in the accusative: ${esc(nomForm)} → <mark>${esc(form)}</mark>.` :
           `${cap(G_LABEL[n.gk].split(" ")[0])} nouns don't change in the accusative, so it stays <mark>${esc(form)}</mark>.`;
         else change = `Dative ${G_LABEL[n.gk].split(" ")[0]}: ${esc(nomForm)} → <mark>${esc(form)}</mark>.` +
-          (t.type === "zu" ? ` (zu + ${n.gk === "die" ? "der" : "dem"} = ${form})` : t.type === "in" && n.gk !== "die" ? " (in + dem = im)" : "") +
+          (t.type === "zu" ? ` (zu + ${n.gk === "die" ? "der" : "dem"} = ${form})` : t.type === "in" && n.gk !== "die" ? " (in + dem = im)" : t.type === "an" && n.gk !== "die" ? " (an + dem = am)" : "") +
           (n.gk === "die" ? " The feminine die becomes der: that der is not masculine!" : "");
         return `<p>${why}</p><p>${gchip(n.plOnly ? "die" : n.art, n.word)} is ${G_LABEL[n.gk]}. ${change}</p>` + artTable(cas, tableType, n.gk) + lessonLink(concept);
       },
@@ -951,6 +988,213 @@
     return caseEx(ctx, t, t.cas);
   }
   const genDat = (ctx) => caseEx(ctx, pick(DAT_T), "dat");
+
+  // ---------- two-way prepositions (Wechselpräpositionen): wohin? → accusative, wo? → dative ----------
+  const WOHIN = (verb, what) => `<b>${verb}</b> ${what}: something moves to a new place. That answers <b>wohin?</b> (where to?), so the two-way preposition takes the <b>accusative</b>.`;
+  const WO = (verb, what) => `<b>${verb}</b> ${what}: nothing changes place. That answers <b>wo?</b> (where?), so the two-way preposition takes the <b>dative</b>.`;
+  const furn = (n) => has(n, "furn") && !n.plOnly;
+  const atSpot = (n) => /^(Fenster|Tür|Wand|Tisch)$/.test(n.word);
+  const goIn = (n) => has(n, "in") && has(n, "place") && !n.plOnly && !/^(Land|Stadt|Zentrum|Straße)$/.test(n.word);
+  const WECHSEL_T = [
+    { s: "Ich lege das Buch auf {X}.", cas: "acc", type: "def", pool: furn, why: WOHIN("legen", "(to lay something down)") },
+    { s: "Das Buch liegt auf {X}.", cas: "dat", type: "def", pool: furn, why: WO("liegen", "(to be lying)") },
+    { s: "Ich stelle die Lampe neben {X}.", cas: "acc", type: "def", pool: furn, why: WOHIN("stellen", "(to put something upright)") },
+    { s: "Die Lampe steht neben {X}.", cas: "dat", type: "def", pool: furn, why: WO("stehen", "(to be standing)") },
+    { s: "Ich stelle die Schuhe unter {X}.", cas: "acc", type: "def", pool: furn, why: WOHIN("stellen", "(to put something upright)") },
+    { s: "Die Schuhe stehen unter {X}.", cas: "dat", type: "def", pool: furn, why: WO("stehen", "(to be standing)") },
+    { s: "Ich hänge das Bild über {X}.", cas: "acc", type: "def", pool: furn, why: WOHIN("hängen", "(to hang something up)") },
+    { s: "Das Bild hängt über {X}.", cas: "dat", type: "def", pool: furn, why: WO("hängen", "(to be hanging)") },
+    { s: "Die Katze springt auf {X}.", cas: "acc", type: "def", pool: furn, why: WOHIN("springen", "(to jump)") },
+    { s: "Die Katze schläft unter {X}.", cas: "dat", type: "def", pool: furn, why: WO("schlafen", "(to sleep)") },
+    { s: "Ich stelle die Tasche hinter {X}.", cas: "acc", type: "def", pool: furn, why: WOHIN("stellen", "(to put something upright)") },
+    { s: "Die Tasche steht vor {X}.", cas: "dat", type: "def", pool: furn, why: WO("stehen", "(to be standing)") },
+    { s: "Wir gehen heute {A}.", cas: "acc", type: "ina", pool: goIn, why: WOHIN("gehen", "(to go)") },
+    { s: "Wir sind gerade {I}.", cas: "dat", type: "in", pool: goIn, why: WO("sein", "(to be)") },
+    { s: "Kommst du mit {A}?", cas: "acc", type: "ina", pool: goIn, why: WOHIN("mitkommen", "(to come along)") },
+    { s: "Ich warte {I} auf dich.", cas: "dat", type: "in", pool: goIn, why: WO("warten", "(to wait)") },
+    { s: "Ich stelle den Stuhl {N}.", cas: "acc", type: "ana", pool: atSpot, why: WOHIN("stellen", "(to put something upright)") },
+    { s: "Der Stuhl steht {M}.", cas: "dat", type: "an", pool: atSpot, why: WO("stehen", "(to be standing)") },
+  ].map((t) => Object.assign(t, { two: true }));
+  function genWechsel(ctx) {
+    const t = pick(WECHSEL_T);
+    return caseEx(ctx, t, t.cas, "wechsel");
+  }
+
+  // ---------- adjective endings after der / ein ----------
+  const ADJ_END = {
+    def: { nom: { der: "e", die: "e", das: "e", pl: "en" }, acc: { der: "en", die: "e", das: "e", pl: "en" }, dat: { der: "en", die: "en", das: "en", pl: "en" } },
+    indef: { nom: { der: "er", die: "e", das: "es", pl: "en" }, acc: { der: "en", die: "e", das: "es", pl: "en" }, dat: { der: "en", die: "en", das: "en", pl: "en" } },
+  };
+  // [adjective, English, stem when it changes before an ending]
+  const ADJS = [["neu", "new"], ["alt", "old"], ["klein", "small"], ["groß", "big"], ["schön", "nice"], ["billig", "cheap"], ["teuer", "expensive", "teur"], ["gut", "good"]];
+  const ADJ_FRAMES = {
+    def: {
+      nom: [(a, n, pl) => [a + " ", ` ${n} ${pl ? "gefallen" : "gefällt"} mir.`, "the subject of the sentence"]],
+      acc: [(a, n) => ["Ich nehme " + a + " ", ` ${n}.`, "the direct object of nehmen"], (a, n) => ["Siehst du " + a + " ", ` ${n}?`, "the direct object of sehen"]],
+      dat: [(a, n) => ["Ich bin mit " + a + " ", ` ${n} zufrieden.`, "after mit"]],
+    },
+    indef: {
+      nom: [(a, n, pl) => [(pl ? "Das sind " : "Das ist ") + a + " ", ` ${n}.`, "after sein, so nominative"]],
+      acc: [Object.assign((a, n) => ["Ich suche " + a + " ", ` ${n}.`, "the direct object of suchen"], { words: ["ein", "mein"] }),
+        Object.assign((a, n) => ["Wir haben " + a + " ", ` ${n}.`, "the direct object of haben"], { words: ["ein", "kein"] })],
+      dat: [Object.assign((a, n) => ["Ich bin mit " + a + " ", ` ${n} zufrieden.`, "after mit"], { words: ["ein", "mein"] })],
+    },
+  };
+  function adjTable(type, cas, gk) {
+    const cols = ["der", "die", "das", "pl"];
+    const head = type === "def" ? ["der", "die", "das", "die (plural)"] : ["ein", "eine", "ein", "keine / meine"];
+    const rows = ["nom", "acc", "dat"].map((c) => `<tr class="${c === cas ? "hl-row" : ""}"><th scope="row">${CASE_LABEL[c]}</th>${cols.map((g) =>
+      `<td class="${c === cas && g === gk ? "hl" : ""}">-${ADJ_END[type][c][g]}</td>`).join("")}</tr>`).join("");
+    return `<div class="tbl-wrap"><table class="tbl arts"><thead><tr><th></th>${head.map((h, i) => `<th class="g-${cols[i]}">${h}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
+  }
+  function genAdj(ctx, type) {
+    const concept = "adj:" + type;
+    const cas = weighted([["nom", 0.36], ["acc", 0.4], ["dat", 0.24]]);
+    const plural = Math.random() < 0.2;
+    const pool = prefer(NOUNS.filter((n) => countable(n) && !n.wk && has(n, "thing", "home") && (!plural || (n.plural && !n.px)) && !/^(Rechnung|Speisekarte|Geld)$/.test(n.word)), ctx);
+    const n = pick(pool), gk = plural ? "pl" : n.gk;
+    const [adj, adjEn, adjStem] = pick(ADJS);
+    const end = ADJ_END[type][cas][gk], form = (adjStem || adj) + end;
+    const frame = pick(ADJ_FRAMES[type][cas]);
+    // ein has no plural, so plural nouns take mein or kein
+    const words = (frame.words || ["ein", "ein", "mein", "kein"]).filter((w) => !plural || w !== "ein");
+    const word = type === "def" ? null : pick(words.length ? words : ["mein"]);
+    const art = type === "def" ? ART[cas].def[gk] : word === "ein" ? ART[cas].indef[gk] : word === "kein" ? ART[cas].neg[gk] : possForm("mein", cas, gk);
+    let noun = plural ? n.plural : n.word;
+    if (plural && cas === "dat" && !/[ns]$/.test(noun)) noun += "n";
+    const atStart = type === "def" && cas === "nom";
+    const [pre, post, role] = frame(atStart ? cap(art) : art, noun, plural);
+    const parts = [pre, null, post];
+    const bare = type === "indef" && !plural && (end === "er" || end === "es");
+    return {
+      kind: "cloze", tag: label(concept), title: "Add the adjective with its ending", concepts: [concept], xp: 9, parts,
+      blanks: [{ accepts: [form] }], strict: true, hints: [`${adj} = ${adjEn}`, plural ? `${n.en}, plural` : n.en],
+      solution: filledSentence(parts, [form]), sayAfter: plainSentence(parts, [form]), plain: plainSentence(parts, ["___"]) + ` (${adj})`, mark: "Gr",
+      diagnose: (vals, res) => {
+        const u = (vals[0] || "").toLowerCase(), st = (adjStem || adj).toLowerCase();
+        if (u === adj) res.notes.push(`In front of a noun the adjective always needs an ending: <b>${esc(form)}</b>.`);
+        else if (u.startsWith(st) && ["e", "en", "er", "es", "em"].includes(u.slice(st.length))) res.notes.push(`Right adjective, wrong ending: here it's <b>-${end}</b>.`);
+        else if (adjStem && u.startsWith(adj)) res.notes.push(`${adj} drops its last e before an ending: <b>${esc(adjStem)}-</b>.`);
+      },
+      explain: () => {
+        const g = plural ? "plural" : G_LABEL[gk];
+        const rule = bare ? `<b>${esc(art)}</b> has no ending here, so it can't show that the noun is ${g.split(" ")[0]}. The adjective has to do it and takes the ending of ${n.art}: <mark>-${end}</mark>.` :
+          end === "e" ? `The article <b>${esc(art)}</b> already shows gender and case, and this is one of the five basic slots (nominative singular, plus accusative feminine and neuter), so the adjective just adds <mark>-e</mark>.` :
+          `The article <b>${esc(art)}</b> already shows gender and case. Outside the five basic slots (so in every dative, every plural and the masculine accusative) the adjective adds <mark>-en</mark>.`;
+        return `<p>${gchip(plural ? "die" : n.art, noun)} is ${g}. Here it's ${CASE_LABEL[cas]}: ${role}.</p><p>${rule}</p>` + adjTable(type, cas, gk) +
+          (adjStem ? `<p>${adj} loses its last e before an ending: ${adjStem}e, ${adjStem}en.</p>` : "") + lessonLink(concept);
+      },
+    };
+  }
+
+  // ---------- simple past (Präteritum) from the verb list ----------
+  function genPraeteritum(ctx) {
+    const all = VERBS.filter((v) => v.c && !v.nc && !v.sep && !v.refl && v.de !== "möchten" && v.de !== "haben" && v.de !== "sein");
+    const strong = all.filter((v) => v.pt);
+    const v = pick(prefer(Math.random() < 0.62 && strong.length ? strong : all, ctx, 3));
+    const P = pretInfo(v), sj = pickSubject(null, v.c), form = P.forms[sj.p];
+    const parts = [cap(sj.s) + " ", null, " " + v.c + "."];
+    const why = P.cls === "weak" ? `<b>${esc(v.de)}</b> is regular: stem <b>${esc(v.info.stem)}</b> + <b>-${needsE(v.info.stem) ? "ete" : "te"}</b>, then the ending for the person.` :
+      P.cls === "mixed" ? `<b>${esc(v.de)}</b> changes its stem <i>and</i> takes -te: <b>${esc(P.forms[0])}</b>. It has to be learned by heart.` :
+      `<b>${esc(v.de)}</b> is irregular: the vowel changes (<b>${esc(P.forms[0])}</b>), and ich and er/sie/es take <b>no ending</b>. Learn it with the infinitive: ${esc(v.de)} – ${esc(P.forms[0])} – ${esc(v.pp || "")}.`;
+    return {
+      kind: "cloze", tag: label("praet2"), title: "Put the verb in the Präteritum", concepts: ["praet2"], xp: 9, parts,
+      blanks: [{ accepts: [form, ...(P.alt[sj.p] ? [P.alt[sj.p]] : [])] }], strict: true, hints: [v.de, "Präteritum", subjHint(sj)].filter(Boolean),
+      solution: filledSentence(parts, [form]), sayAfter: plainSentence(parts, [form]), plain: plainSentence(parts, ["___"]) + ` (${v.de}, Präteritum)`, mark: "Gr",
+      diagnose: (vals, res) => {
+        const u = (vals[0] || "").toLowerCase();
+        const k = P.forms.findIndex((f) => f.toLowerCase() === u);
+        if (v.info.forms.some((f) => f.toLowerCase() === u) && k < 0) res.notes.push(`<b>${esc(vals[0])}</b> is the present tense. The simple past is <b>${esc(form)}</b>.`);
+        else if (v.pp && u === v.pp.toLowerCase()) res.notes.push(`<b>${esc(vals[0])}</b> is the participle, which needs haben or sein (Perfekt). The Präteritum is one word: <b>${esc(form)}</b>.`);
+        else if (k >= 0 && k !== sj.p) res.notes.push(`<b>${esc(vals[0])}</b> is the ${P_LABEL[k]} form. You need ${P_LABEL[sj.p]}.`);
+        else if (P.cls !== "weak" && u.startsWith(v.info.stem.toLowerCase()) && /te(st|n|t)?$/.test(u)) res.notes.push(`${esc(v.de)} isn't regular: the past stem is <b>${esc(P.forms[0])}</b>.`);
+        else if (P.cls === "strong" && (sj.p === 0 || sj.p === 2) && u === (P.forms[0] + "e").toLowerCase()) res.notes.push("Irregular verbs take no ending for ich and er/sie/es in the simple past.");
+      },
+      explain: () => `<p>${why}</p><p>${subjWho(sj)}</p><div class="tbl-wrap"><table class="tbl conj"><thead><tr><th></th><th>${esc(v.de)} (Präteritum)</th></tr></thead><tbody>${P.forms.map((f, k) =>
+        `<tr class="${k === sj.p ? "hl" : ""}"><th scope="row">${P_LABEL[k]}</th><td>${esc(f)}</td></tr>`).join("")}</tbody></table></div>` + lessonLink("praet2"),
+    };
+  }
+
+  // ---------- drills described in the content files: FORMS (a verb table) and BANK (hand-written items) ----------
+  function genForms(ctx, concept) {
+    const F = C.FORMS[concept];
+    const set = pick(F.sets), comp = pick(set.comps);
+    const sj = pickSubject(null, comp), form = set.forms[sj.p];
+    let parts;
+    if (comp.includes("___")) {
+      // a full frame, e.g. "___ {S} mir bitte helfen?"
+      const [pre, post] = comp.replace("{S}", sj.s).split("___");
+      parts = [pre ? cap(pre) : "", null, post];
+    } else parts = [cap(sj.s) + " ", null, " " + comp + (/[.!?]$/.test(comp) ? "" : ".")];
+    const shown = parts[0] ? form : cap(form);
+    const hint = set.inf + (F.hint ? " · " + F.hint : "");
+    return {
+      kind: "cloze", tag: label(concept), title: F.title || "Fill in the verb", concepts: [concept], xp: 8, parts,
+      blanks: [{ accepts: [form] }], strict: true, hints: [hint, subjHint(sj)].filter(Boolean),
+      solution: filledSentence(parts, [shown]), sayAfter: plainSentence(parts, [shown]), plain: plainSentence(parts, ["___"]) + ` (${hint})`, mark: "Gr",
+      diagnose: (vals, res) => {
+        const u = (vals[0] || "").toLowerCase();
+        const k = set.forms.findIndex((f) => f.toLowerCase() === u);
+        if (k >= 0 && k !== sj.p) res.notes.push(`<b>${esc(vals[0])}</b> is the ${P_LABEL[k]} form. You need ${P_LABEL[sj.p]}.`);
+        else if (set.pres && set.pres.some((f) => f.toLowerCase() === u)) res.notes.push(`<b>${esc(vals[0])}</b> is the present tense. Here you need <b>${esc(form)}</b>.`);
+        else if (u === set.inf.toLowerCase()) res.notes.push(`That's the infinitive. It has to be conjugated: <b>${esc(form)}</b>.`);
+      },
+      explain: () => `<p>${subjWho(sj)}</p><div class="tbl-wrap"><table class="tbl conj"><thead><tr><th></th><th>${esc(set.inf)}${set.en ? ` <span class="muted">· ${esc(set.en)}</span>` : ""}</th></tr></thead><tbody>${set.forms.map((f, k) =>
+        `<tr class="${k === sj.p ? "hl" : ""}"><th scope="row">${P_LABEL[k]}</th><td>${esc(f)}</td></tr>`).join("")}</tbody></table></div>` + (F.note || "") + lessonLink(concept),
+    };
+  }
+  function parseGaps(s) {
+    const parts = [], blanks = [];
+    let last = 0;
+    s.replace(/\{([^}]*)\}/g, (m, inner, idx) => {
+      parts.push(s.slice(last, idx), null);
+      blanks.push({ accepts: inner.split("|").map((x) => x.trim()) });
+      last = idx + m.length;
+      return m;
+    });
+    parts.push(s.slice(last));
+    return { parts, blanks };
+  }
+  const sortedWords = (x) => stripPunct(normSpace(x)).toLowerCase().split(" ").sort().join(" ");
+  function genBank(ctx, concept) {
+    const B = C.BANK[concept], it = pick(B.items);
+    const why = (key) => (key ? `<p>${(B.why && B.why[key]) || key}</p>` : "");
+    const tail = (B.note || "") + lessonLink(concept);
+    const optNote = (val, res) => {
+      const note = B.opt && (B.opt[val] || B.opt[String(val).toLowerCase()]);
+      if (note) res.notes.push(`<b>${esc(val)}</b>: ${note}`);
+    };
+    if (it[0].startsWith("→")) {
+      const [instr, src, answers, key, en] = it;
+      const task = instr.replace(/^→\s*/, "");
+      return {
+        kind: "type", tag: label(concept), title: task, concepts: [concept], xp: 14, long: true, strict: true, prompt: `<span class="sent">${esc(src)}</span>`,
+        sub: en || "", accepts: answers, correctHtml: esc(answers[0]), sayAfter: answers[0], plain: `${src} (${task})`, mark: "Gr",
+        diagnose: (vals, res) => { if (res.verdict === "wrong" && answers.some((a) => sortedWords(a) === sortedWords(vals[0]))) { res.mark = "Sb"; res.notes.push("All the right words, but not in the right order."); } },
+        explain: () => why(key) + tail,
+      };
+    }
+    if (Array.isArray(it[2])) {
+      const [q, en, opts, key] = it, ans = opts[0];
+      const full = q.replace("___", ans);
+      return {
+        kind: "choice", tag: label(concept), title: B.ctitle || "Which one fits?", concepts: [concept], xp: 6, prompt: `<span class="sent">${esc(q)}</span>`, sub: en || "",
+        options: shuffle(opts).map((v) => ({ v, html: esc(v) })), answer: ans, correctHtml: esc(full), sayAfter: full, plain: q, mark: "Gr",
+        diagnose: (vals, res) => optNote(vals[0], res),
+        explain: () => why(key) + tail,
+      };
+    }
+    const [s, en, hint, key] = it;
+    const { parts, blanks } = parseGaps(s);
+    const firsts = blanks.map((b) => b.accepts[0]);
+    return {
+      kind: "cloze", tag: label(concept), title: B.title || "Fill in the gap", concepts: [concept], xp: blanks.length > 1 ? 10 : 8, parts,
+      prompt: en ? `<span class="sent sent-a">${esc(en)}</span>` : null, blanks, strict: true, hints: hint ? [hint] : [],
+      solution: filledSentence(parts, firsts), sayAfter: plainSentence(parts, firsts), plain: plainSentence(parts, blanks.map(() => "___")) + (hint ? ` (${hint})` : ""), mark: "Gr",
+      diagnose: (vals, res) => vals.forEach((v, i) => { if (res.blankRes && res.blankRes[i] === "wrong") optNote(v, res); }),
+      explain: () => why(key) + tail,
+    };
+  }
 
   function genNeg(ctx) {
     const OPTS = ["nicht", "kein", "keine", "keinen"];
@@ -1035,16 +1279,19 @@
       .map((c, i) => `<td class="r-${roles[i]}">${esc(c)}</td>`).join("")}</tr></tbody></table></div>`;
   }
   function genOrder(ctx, key) {
-    const [en, chunkStr, punct] = pick(C.ORDER[key]);
-    const chunks = chunkStr.split("|");
+    const [en, rawStr, punct, alts] = pick(C.ORDER[key]);
+    const custom = C.ORDER_RULE[key];
+    const strip = (x) => x.split("|").map((c) => c.replace(/^\*/, ""));
+    const chunks = strip(rawStr), chunkStr = chunks.join("|");
+    const verbAt = rawStr.split("|").map((c, i) => (c[0] === "*" ? i : -1)).filter((i) => i >= 0);
     const yesNo = punct === "?" && !WWORDS.includes(chunks[0]);
     const last = chunks[chunks.length - 1];
-    const bracket = key === "sep" || key === "modal-order" || key === "perf-order" || SEP_PREF.includes(last);
+    const bracket = custom ? verbAt.includes(chunks.length - 1) : key === "sep" || key === "modal-order" || key === "perf-order" || SEP_PREF.includes(last);
     let tiles = shuffle(chunks);
     for (let i = 0; i < 5 && tiles.join("|") === chunkStr; i++) tiles = shuffle(chunks);
     const concept = key;
     const sentence = cap(chunks.join(" ")) + punct;
-    const hint = yesNo ? "Yes/no question: no question word" : `Start with: ${chunks[0]}`;
+    const hint = yesNo && !custom ? "Yes/no question: no question word" : `Start with: ${chunks[0]}`;
     const verb = yesNo ? chunks[0] : chunks[1];
     const cells = yesNo ? [chunks[0], chunks[1], chunks.slice(2).join(" ") + punct] :
       bracket ? [chunks[0], chunks[1], chunks.slice(2, -1).join(" "), last + punct] : [chunks[0], chunks[1], chunks.slice(2).join(" ") + punct];
@@ -1058,21 +1305,25 @@
         `<b>${esc(verb)}</b> (haben/sein) is in position 2, the participle <b>${esc(last)}</b> goes to the very end.`,
       "q-order": yesNo ? `There's no question word, so the verb <b>${esc(verb)}</b> comes first.` : `W-word first (<b>${esc(chunks[0])}</b>), then the verb, then the subject.`,
     }[key];
-    const explain = () => `<p>${rule}</p>` + bracketDiagram(cells, bracket && !yesNo, yesNo) + lessonLink(concept);
+    const starRow = () => `<div class="tbl-wrap"><table class="brk"><tbody><tr>${chunks.map((c, i) =>
+      `<td class="r-${verbAt.includes(i) ? (i === chunks.length - 1 ? "e" : "v") : "x"}">${esc(i ? c : cap(c))}${i === chunks.length - 1 ? esc(punct) : ""}</td>`).join("")}</tr></tbody></table></div>`;
+    const explain = custom ? () => `<p>${custom.text || custom}</p>` + starRow() + lessonLink(concept) :
+      () => `<p>${rule}</p>` + bracketDiagram(cells, bracket && !yesNo, yesNo) + lessonLink(concept);
+    const orders = [chunks, ...(alts || []).map(strip)];
     // once the tiles are easy, ask for the whole sentence typed out more often
     const acc = conceptAcc(ctx.prof, concept);
     if (Math.random() < (acc != null && acc >= 0.75 ? 0.5 : 0.15)) {
       const words = (s) => stripPunct(normSpace(s)).toLowerCase().split(" ").sort().join(" ");
       return {
         kind: "type", tag: label(concept), title: "Write it in German", concepts: [concept], xp: 14, long: true, prompt: `<span class="big-en">${esc(en)}</span>`,
-        sub: hint, accepts: [sentence], correctHtml: esc(sentence), sayAfter: sentence, plain: en, mark: "Sb",
+        sub: hint, accepts: orders.map((o) => cap(o.join(" ")) + punct), correctHtml: esc(sentence), sayAfter: sentence, plain: en, mark: "Sb",
         diagnose: (vals, res) => { if (res.verdict === "wrong" && words(vals[0]) === words(sentence)) res.notes.push("All the right words, but not in the right order."); },
         explain,
       };
     }
     return {
       kind: "order", tag: label(concept), title: "Build the sentence", concepts: [concept], xp: 12, prompt: `<span class="big-en">${esc(en)}</span>`,
-      sub: hint, tiles, orders: [chunks], punct, bracket, correctHtml: esc(sentence), sayAfter: sentence, plain: en, mark: "Sb",
+      sub: hint, tiles, orders, punct, bracket, exact: !!(custom && custom.strict), correctHtml: esc(sentence), sayAfter: sentence, plain: en, mark: "Sb",
       explain,
     };
   }
@@ -1091,14 +1342,15 @@
     };
   }
   function genAux(ctx) {
-    const v = pick(prefer(VERBS.filter((x) => x.ppi && x.c && !x.np), ctx, 3));
+    const v = pick(prefer(VERBS.filter((x) => x.ppi && x.c && !x.np && !x.refl), ctx, 3));
     const sj = pickSubject(null, v.c);
     const hf = HABEN[sj.p], sf = SEIN[sj.p];
     const ans = v.ppi.aux === "sein" ? sf : hf;
     const sent = `${cap(sj.s)} ___ ${v.c} ${v.pp}.`;
     let why;
     if (v.ppi.aux === "sein") why = v.de === "sein" || v.de === "bleiben" ? `<b>${v.de}</b> always forms the Perfekt with sein.` :
-      v.de === "aufstehen" ? `<b>aufstehen</b> is a change of state (lying → standing), so it takes sein.` : `<b>${v.de}</b> is movement from A to B, so it takes <b>sein</b>.`;
+      v.de === "aufstehen" ? `<b>aufstehen</b> is a change of state (lying → standing), so it takes sein.` :
+      v.auxWhy ? `<b>${v.de}</b> ${v.auxWhy}, so it takes <b>sein</b>.` : `<b>${v.de}</b> is movement from A to B, so it takes <b>sein</b>.`;
     else why = `<b>${v.de}</b> is not a movement from A to B or a change of state, so it takes <b>haben</b>, like most verbs.`;
     return {
       kind: "choice", tag: label("aux"), title: "haben or sein?", concepts: ["aux"], xp: 6, prompt: `<span class="sent">${esc(sent)}</span>`,
@@ -1114,7 +1366,7 @@
     sep: (v) => `Separable verb: ge goes between the prefix and the verb: ${esc(v.sep)} + ${esc(v.pp.slice(v.sep.length))} → <b>${esc(v.pp)}</b>.`,
   };
   function genPP(ctx) {
-    const v = pick(prefer(VERBS.filter((x) => x.ppi && x.c && !x.np && x.de !== "sein"), ctx, 3));
+    const v = pick(prefer(VERBS.filter((x) => x.ppi && x.c && !x.np && !x.refl && x.de !== "sein"), ctx, 3));
     const sj = pickSubject(null, v.c);
     const aux = (v.ppi.aux === "sein" ? SEIN : HABEN)[sj.p];
     const parts = [`${cap(sj.s)} ${aux} ${v.c} `, null, "."];
@@ -1322,8 +1574,17 @@
     return produceEx(pick(pool), ctx);
   }
 
+  const LEGACY_ORDER = new Set(["v2", "sep", "modal-order", "q-order", "perf-order"]);
   function exerciseForConcept(concept, ctx) {
     if (concept.startsWith("gr:")) return genGender(ctx, concept.slice(3));
+    if (concept === "wechsel") return genWechsel(ctx);
+    if (concept === "adj:def" || concept === "adj:indef") return genAdj(ctx, concept.slice(4));
+    if (concept === "praet2") return genPraeteritum(ctx);
+    if (C.FORMS[concept]) return genForms(ctx, concept);
+    const bank = C.BANK[concept], order = !LEGACY_ORDER.has(concept) && C.ORDER[concept];
+    if (bank && order) return Math.random() < 0.5 ? genBank(ctx, concept) : genOrder(ctx, concept);
+    if (bank) return genBank(ctx, concept);
+    if (order) return genOrder(ctx, concept);
     switch (concept) {
       case "sein": return genSein(ctx);
       case "pron": return genPron(ctx);
@@ -1468,6 +1729,59 @@
   }
   const buildDrill = (concept, n) => Array.from({ length: n }, () => ({ k: "concept", c: concept, drill: true }));
 
+  // ---------- article trainer: flash cards with just the nouns ----------
+  // Each noun keeps a small record of its own under "a:<noun card id>", apart from the card's review schedule:
+  // b: box 0–5 (how well the article sits), n: times asked, k: times right, w: 1 if the last answer was wrong, t: last asked.
+  const levelOfUnit = (u) => (C.LEVELS.find((L) => u >= L.from && u <= L.to) || {}).id || null;
+  const artKey = (cardId) => "a:" + cardId;
+  function articleDeck(ctx, scope) {
+    const nouns = ctx.cat.entries.filter((e) => e.t === "n" && e.art && !e.plOnly);
+    const st = (e) => ctx.state[artKey(e.id)];
+    if (scope === "all") return nouns;
+    if (scope === "mine") return nouns.filter((e) => e.custom);
+    if (scope === "weak") return nouns.filter((e) => { const a = st(e); return a && (a.w || (a.n >= 2 && a.k / a.n < 0.7)); });
+    if (scope === "met") return nouns.filter((e) => e.custom || (ctx.state[e.id] && ctx.state[e.id].s !== "new") || st(e));
+    if (scope.startsWith("u:")) return nouns.filter((e) => String(e.u) === scope.slice(2));
+    return nouns.filter((e) => !e.custom && levelOfUnit(e.u) === scope);
+  }
+  function buildArticles(ctx, scope, size, now) {
+    const keyed = articleDeck(ctx, scope).map((e) => {
+      const a = ctx.state[artKey(e.id)];
+      let w = 1.2;
+      if (a) {
+        const days = Math.max(0, (now - (a.t || 0)) / DAY);
+        w = (a.w ? 4 : 1) * (1 / (1 + (a.b || 0))) * (1 + Math.min(3, days / Math.pow(2, a.b || 0)));
+      }
+      return [e.id, Math.pow(Math.random(), 1 / Math.max(0.02, w))];
+    });
+    return keyed.sort((x, y) => y[1] - x[1]).slice(0, size).map(([id]) => ({ k: "art", id }));
+  }
+  function articleEx(card) {
+    return Object.assign(genderEx(card.e, null), { art: card.id, xp: 4, tag: "Artikeltrainer", title: "der, die or das?" });
+  }
+  function articleGrade(prev, ok, now) {
+    const a = Object.assign({ s: "art", b: 0, n: 0, k: 0 }, prev || {});
+    a.n++; a.t = now;
+    if (ok) { a.k++; a.b = Math.min(5, (a.b || 0) + 1); delete a.w; }
+    else { a.b = Math.max(0, (a.b || 0) - 2); a.w = 1; }
+    return a;
+  }
+  function articleStats(ctx, deck) {
+    const by = { der: { n: 0, k: 0 }, die: { n: 0, k: 0 }, das: { n: 0, k: 0 } };
+    let seen = 0, known = 0;
+    const tricky = [];
+    for (const e of deck) {
+      const a = ctx.state[artKey(e.id)];
+      if (!a || !a.n) continue;
+      seen++;
+      by[e.art].n += a.n; by[e.art].k += a.k;
+      if ((a.b || 0) >= 3) known++;
+      if (a.w || (a.n >= 2 && a.k / a.n < 0.7)) tricky.push({ e, miss: a.n - a.k, n: a.n, t: a.t || 0 });
+    }
+    tricky.sort((x, y) => y.miss / y.n - x.miss / x.n || y.t - x.t);
+    return { by, seen, known, total: deck.length, tricky };
+  }
+
   // ---------- combining progress from two places ----------
   // Joins two saved states (this app and a backup, a save file or the account copy). Each card keeps its most recent
   // review, XP and answers are added up day by day, and lists are joined. prof.resetAt marks a reset or a full
@@ -1543,10 +1857,11 @@
   root.DH_ENGINE = {
     DAY, C, VOCAB, NOUNS, VERBS, DEMO, SKILL_BY_ID, ART, P_LABEL,
     esc, cap, pick, shuffle, slug, dayKey, dayStart, dueAt, say, gchip, rnd,
-    nounParts, umlautize, pluralOf, verbInfo, ppInfo, num2de, timeDe, possForm,
+    nounParts, umlautize, pluralOf, verbInfo, ppInfo, pretInfo, num2de, timeDe, possForm,
     matchLevel, bestMatch, check, diff, lev, translit, normSpace,
     schedule, statusOf, mastery, blankState, buildCatalog, customEntry, explainWord, ruleBox, lessonLink,
     exerciseForCard, exerciseForConcept, recordConcept, conceptList, weakList, conceptAcc, dueCards, newCards, buildDaily, buildExtra, buildDrill,
+    levelOfUnit, artKey, articleDeck, buildArticles, articleEx, articleGrade, articleStats,
     mergeStates, progressKey,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = root.DH_ENGINE;

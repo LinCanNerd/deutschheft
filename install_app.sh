@@ -56,7 +56,7 @@ cat > "$DESKTOP" <<EOF
 Type=Application
 Name=Deutschheft
 GenericName=German practice
-Comment=A1 German with explained grammar and spaced repetition
+Comment=German from A1 to B1 with explained grammar and spaced repetition
 Exec="$LAUNCHER"
 Icon=deutschheft
 Terminal=false

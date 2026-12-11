@@ -20,6 +20,7 @@
     plus: svg('<path d="M12 5v14M5 12h14"/>'),
     arrow: svg('<path d="M5 12h14M13 6l6 6-6 6"/>'),
     check: svg('<path d="M5 12.5l4.5 4.5L19 7"/>'),
+    art: svg('<rect x="2.5" y="6.5" width="5.4" height="11" rx="1.4"/><rect x="9.3" y="6.5" width="5.4" height="11" rx="1.4"/><rect x="16.1" y="6.5" width="5.4" height="11" rx="1.4"/>'),
   };
   const sayBtn = (t) => `<button class="icon-btn" data-act="say" data-say="${esc(t)}" aria-label="Listen" title="Listen"><span class="i-say"></span></button>`;
 
@@ -29,8 +30,8 @@
 
   // ---------- state ----------
   let S = null, CAT = null;
-  const UI = { view: "home", lessonU: 1, lessonA: null, q: "", fu: "all", fs: "all", session: null, summary: null, drawer: null, write: null, wres: null, askQ: "", askOut: null };
-  const RT = { db: null, refs: null, sample: null, sync: "connecting", syncMsg: "", ctl: null, lastInput: null };
+  const UI = { view: "home", lessonU: 1, lessonA: null, q: "", fu: "all", fs: "all", session: null, summary: null, drawer: null, write: null, wres: null, askQ: "", askOut: null, openLv: null };
+  const RT = { db: null, refs: null, sample: null, sync: "connecting", syncMsg: "", ctl: null, lastInput: null, autoT: null };
   // Inside Claude the page is framed with window.claude; the offline desktop build runs without it.
   const IN_CLAUDE = !!(window.claude && typeof window.claude.use === "function");
   const CLAUDE_URL = "https://claude.ai/artifact/BFzYLpAtdphhvZ32DZzzzD";
@@ -41,8 +42,8 @@
       v: 1, updatedAt: 0, cards: {}, custom: [],
       prof: {
         xp: 0, created: t, started: { 1: t }, read: {}, days: {}, newDay: { d: "", n: 0 }, concepts: {}, mistakes: [], badges: {}, writing: [], bosses: {},
-        stats: { sessions: 0, answers: 0, correct: 0, genderOk: 0, bestCombo: 0, perfect: 0, writes: 0, bossWins: 0, early: 0, night: 0 },
-        settings: { newPerDay: 8, sessionLen: 15, goal: 60, autoSay: true, strictCaps: false, voiceName: "", voiceRate: 0.95 },
+        stats: { sessions: 0, answers: 0, correct: 0, genderOk: 0, bestCombo: 0, perfect: 0, writes: 0, bossWins: 0, early: 0, night: 0, art: 0, artOk: 0 },
+        settings: { newPerDay: 8, sessionLen: 15, goal: 60, autoSay: true, strictCaps: false, voiceName: "", voiceRate: 0.95, artScope: "met", artSize: 20, artAuto: true },
       },
     };
   }
@@ -413,6 +414,33 @@
     for (const id of ids) { const st = S.cards[id]; m += E.mastery(st); if (st && st.s !== "new") seen++; }
     return { total: ids.length, seen, mastery: ids.length ? m / ids.length : 0, words: ids.filter((i) => i[0] === "v").length, skills: ids.filter((i) => i[0] === "s").length };
   }
+  // ---------- levels: A1, A2 and B1 are the sections of the path, each a run of units ----------
+  const LEVELS = C.LEVELS.filter((L) => C.UNITS.some((U) => U.u >= L.from && U.u <= L.to));
+  const unitByN = (u) => C.UNITS.find((x) => x.u === u);
+  const levelOf = (u) => LEVELS.find((L) => u >= L.from && u <= L.to) || LEVELS[0];
+  const unitsOf = (L) => C.UNITS.filter((U) => U.u >= L.from && U.u <= L.to);
+  // the level of the furthest unit the learner has started
+  const curLevel = () => levelOf(Math.max(1, ...[...started()].filter((u) => u > 0)));
+  function levelStats(L) {
+    const st = started(), us = unitsOf(L);
+    let total = 0, seen = 0, m = 0, on = 0, words = 0;
+    for (const U of us) { const x = unitStats(U.u); total += x.total; seen += x.seen; m += x.mastery * x.total; words += x.words; if (st.has(U.u)) on++; }
+    return { units: us.length, on, total, seen, words, mastery: total ? m / total : 0, done: total > 0 && seen >= total };
+  }
+  // ---------- article trainer: which deck, and how well the articles sit ----------
+  function artScope() {
+    const sc = String(S.prof.settings.artScope || "met");
+    const ok = ["all", "met", "weak", "mine"].includes(sc) || LEVELS.some((L) => L.id === sc) || (sc.startsWith("u:") && unitByN(+sc.slice(2)));
+    // a new learner has met no nouns yet: start with the level they are on
+    if (!ok || (sc === "met" && !E.articleDeck(ctx(), "met").length)) return curLevel().id;
+    return sc;
+  }
+  const artSize = () => ([10, 20, 30, 50].includes(+S.prof.settings.artSize) ? +S.prof.settings.artSize : 20);
+  function artKnown() {
+    let n = 0;
+    for (const [id, a] of Object.entries(S.cards)) if (id.startsWith("a:") && a && a.b >= 3) n++;
+    return n;
+  }
   function correctPlain(ex) {
     if (ex.kind === "type") return ex.noun ? ex.noun.art + " " + ex.noun.word : ex.accepts[0];
     return ex.sayAfter || ex.answer || "";
@@ -443,6 +471,9 @@
     { id: "early", de: "Frühaufsteher", en: "Study before 7 am", s: "6:59", test: (p) => !!p.stats.early },
     { id: "night", de: "Nachteule", en: "Study after 10 pm", s: "22h", test: (p) => !!p.stats.night },
     { id: "units", de: "Pfadfinder", en: "Start 4 units", s: "IV", test: (p) => Object.keys(p.started).length >= 4 },
+    { id: "art100", de: "Artikelprofi", en: "100 right answers in the article trainer", s: "der", test: (p) => p.stats.artOk >= 100 },
+    { id: "art50", de: "Farbenlehre", en: "Know the article of 50 nouns", s: "50N", test: () => artKnown() >= 50 },
+    ...LEVELS.map((L) => ({ id: "lv" + L.id, de: L.id + " geschafft", en: `Meet every card in ${L.id}`, s: L.id, test: () => levelStats(L).done })),
   ];
   function checkBadges() {
     const got = [];
@@ -455,9 +486,10 @@
     `<div class="ma">${m.a ? `<s>${esc(m.a)}</s> → ` : ""}<b>${esc(m.c)}</b>${ruleLink && m.k && C.CONCEPTS[m.k] ? ` <button class="link" data-act="lesson" data-u="${C.CONCEPTS[m.k].u}" data-a="${esc(C.CONCEPTS[m.k].a)}">rule</button>` : ""}</div></div></div>`;
 
   // ---------- rendering ----------
-  const TABS = [["home", "Today", I.home], ["path", "Path", I.path], ["cards", "Cards", I.cards], ["write", "Write", I.write], ["profile", "Progress", I.medal]];
+  const TABS = [["home", "Today", I.home], ["path", "Path", I.path], ["art", "Artikel", I.art], ["cards", "Cards", I.cards], ["write", "Write", I.write], ["profile", "Progress", I.medal]];
   function renderNav() {
-    const cur = UI.view === "lesson" ? "path" : UI.view === "summary" ? "home" : UI.view;
+    const artRound = (UI.session && UI.session.mode === "art") || (UI.view === "summary" && UI.summary && UI.summary.mode === "art");
+    const cur = UI.view === "lesson" ? "path" : artRound ? "art" : UI.view === "summary" ? "home" : UI.view;
     const h = TABS.map(([v, l, ic]) => `<button class="tab" data-act="nav" data-v="${v}" ${cur === v ? 'aria-current="page"' : ""}>${ic}<span>${l}</span></button>`).join("");
     $("#tabs").innerHTML = h;
     $("#bottomnav").innerHTML = h;
@@ -476,6 +508,8 @@
       `<span class="stat stat-flame ${st ? "" : "off"}" title="${st} day streak">${I.flame}<span class="tnum">${st}</span></span>` +
       `<span class="stat" title="Today: ${tx} of ${g} XP">${ring(tx, g, 26, 4, `Today ${tx} of ${g} XP`)}<span class="tnum">${tx}</span></span>` +
       `<span class="stat stat-level" title="${lv.rank[1]}, level ${lv.L}">${esc(lv.rank[0])} · ${lv.L}</span>`;
+    const tag = $("#brand-lv");
+    if (tag) tag.textContent = curLevel().id;
   }
   function render() {
     if (!S) return;
@@ -486,6 +520,7 @@
     try {
       switch (UI.view) {
         case "path": h = viewPath(); break;
+        case "art": h = viewArticles(); break;
         case "lesson": h = viewLesson(); break;
         case "cards": h = viewCards(); break;
         case "write": h = viewWrite(); break;
@@ -555,7 +590,7 @@
     const ups = [...started()].filter((u) => u > 0);
     const maxU = Math.max(...ups);
     if (!S.prof.read[maxU]) return { kind: "read", u: maxU };
-    if (E.newCards(ctx()).length === 0 && maxU < C.UNITS.length) return { kind: "unit", u: maxU + 1 };
+    if (E.newCards(ctx()).length === 0 && unitByN(maxU + 1)) return { kind: "unit", u: maxU + 1 };
     return null;
   }
   function viewHome() {
@@ -565,14 +600,15 @@
     const d = new Date();
     const mins = Math.max(1, Math.round((k.review * 12 + k.fresh * 34 + k.weak * 15) / 60));
     const weak = E.weakList(S.prof);
-    const ns = nextStep();
+    const ns = nextStep(), NU = ns ? unitByN(ns.u) : null;
     const lv = level(S.prof.xp);
     const g = S.prof.settings.goal, tx = todayXP(), st = streak();
     // new cards from a unit whose lesson is still unread: the rule comes first
     const lessonFirst = n && k.fresh && ns && ns.kind === "read";
+    const newLevel = ns && ns.kind === "unit" && levelOf(ns.u) !== levelOf(ns.u - 1);
     let hero;
     if (n) {
-      const LU = lessonFirst ? C.UNITS[ns.u - 1] : null;
+      const LU = lessonFirst ? NU : null;
       hero = `<h1><em>${n}</em> to practise</h1>
         <div class="counts">
           ${k.review ? `<span class="count"><b>${k.review}</b> reviews</span>` : ""}
@@ -598,8 +634,13 @@
         `Couldn't find <b>${esc(FileSave.handle ? FileSave.handle.name : "your save file")}</b>. Choose where to save from now on.`}</p></div>
         <button class="btn btn-accent" data-act="${fs === "ask" ? "file-reconnect" : "file-choose"}">${fs === "ask" ? "Reconnect" : "Choose a save file"}</button></section>`;
     const nsHtml = !ns || lessonFirst ? "" : ns.kind === "read" ?
-      `<section class="sheet next-step"><div class="ns-text"><h3>Read the Unit ${ns.u} lesson first</h3><p class="muted small">${esc(C.UNITS[ns.u - 1].de)}: ${esc(C.UNITS[ns.u - 1].en)}. About ${C.UNITS[ns.u - 1].min} minutes. Every exercise links back to it.</p></div><button class="btn btn-accent" data-act="lesson" data-u="${ns.u}">Read lesson ${ns.u}</button></section>` :
-      `<section class="sheet next-step"><div class="ns-text"><h3>Ready for Unit ${ns.u}: ${esc(C.UNITS[ns.u - 1].de)}</h3><p class="muted small">You've met every card in the units you started. Next: ${esc(C.UNITS[ns.u - 1].en)}.</p></div><button class="btn" data-act="lesson" data-u="${ns.u}">Read lesson</button><button class="btn btn-accent" data-act="unit-start" data-u="${ns.u}">Start Unit ${ns.u}</button></section>`;
+      `<section class="sheet next-step"><div class="ns-text"><h3>Read the Unit ${ns.u} lesson first</h3><p class="muted small">${esc(NU.de)}: ${esc(NU.en)}. About ${NU.min} minutes. Every exercise links back to it.</p></div><button class="btn btn-accent" data-act="lesson" data-u="${ns.u}">Read lesson ${ns.u}</button></section>` :
+      `<section class="sheet next-step"><div class="ns-text"><h3>${newLevel ? `${levelOf(ns.u - 1).id} is behind you. ${levelOf(ns.u).id} starts with` : "Ready for"} Unit ${ns.u}: ${esc(NU.de)}</h3><p class="muted small">You've met every card in the units you started. Next: ${esc(NU.en)}.</p></div><button class="btn" data-act="lesson" data-u="${ns.u}">Read lesson</button><button class="btn btn-accent" data-act="unit-start" data-u="${ns.u}">Start Unit ${ns.u}</button></section>`;
+    // the article trainer: a strip that says how many nouns are in the deck and how many keep slipping
+    const aScope = artScope(), aDeck = E.articleDeck(cx, aScope).length, aWeak = E.articleDeck(cx, "weak").length;
+    const artHtml = !aDeck ? "" : `<section class="sheet next-step art-strip"><div class="ns-text"><h3><span class="g-der">der</span>, <span class="g-die">die</span> or <span class="g-das">das</span>?</h3>
+      <p class="muted small">Artikeltrainer: flash cards with just the noun, and the rule behind each article. ${aDeck} noun${aDeck === 1 ? "" : "s"} in your deck${aWeak ? `, ${aWeak} that keep${aWeak === 1 ? "s" : ""} slipping` : ""}.</p></div>
+      ${aWeak >= 3 ? `<button class="btn" data-act="art-start" data-scope="weak">Fix my ${aWeak}</button>` : ""}<button class="btn" data-act="art-start">Train ${Math.min(artSize(), aDeck)} articles</button></section>`;
     const how = S.prof.stats.sessions ? "" : `<section class="how">
       <div class="sheet how-step"><span class="hn">1</span><h3>Learn the rule</h3><p>Each unit opens with a short lesson. You see why before you drill.</p></div>
       <div class="sheet how-step"><span class="hn">2</span><h3>Practise with reasons</h3><p>Every answer is explained, with the rule, a table and a link to the lesson. Claude can explain further.</p></div>
@@ -613,7 +654,8 @@
     const mist = S.prof.mistakes.slice(0, 6);
     const mistHtml = mist.length ? `<div class="mist-list">${mist.map((m) => mistRow(m, false)).join("")}</div>` :
       `<div class="empty">Your mistakes collect here with their corrections, like a Fehlerheft (mistakes notebook).</div>`;
-    const units = C.UNITS.map((U) => {
+    const CL = curLevel(), cls = levelStats(CL);
+    const units = unitsOf(CL).map((U) => {
       const us = unitStats(U.u), on = started().has(U.u);
       return `<button class="unit-mini ${on ? "" : "locked"}" data-act="lesson" data-u="${U.u}"><span class="un">${String(U.u).padStart(2, "0")}</span><span class="ut">${esc(U.de)}<small>${esc(U.en)}</small></span><span class="bar green"><i style="width:${Math.round(us.mastery * 100)}%"></i></span></button>`;
     }).join("");
@@ -631,13 +673,16 @@
       ${fileBanner}
       ${nsHtml}
       ${how}
+      ${artHtml}
       <div class="cols">
         <div class="stack">
           <section class="sheet pad"><div class="card-h"><h2>Weak spots <small>Schwachstellen</small></h2></div>${weakHtml}</section>
           <section class="sheet pad"><div class="card-h"><h2>Recent mistakes <small>Fehlerheft</small></h2></div>${mistHtml}</section>
         </div>
         <div class="stack">
-          <section class="sheet pad"><div class="card-h"><h2>Your path <small>Lernpfad</small></h2><button class="link" data-act="nav" data-v="path">All units</button></div><div class="units-mini">${units}</div></section>
+          <section class="sheet pad"><div class="card-h"><h2>Your path <small>${CL.id} · ${esc(CL.de)}</small></h2><button class="link" data-act="nav" data-v="path">${LEVELS.length > 1 ? "All sections" : "All units"}</button></div>
+            <div class="unit-meta" style="margin:0 0 10px"><span class="bar green"><i style="width:${Math.round((cls.total ? cls.seen / cls.total : 0) * 100)}%"></i></span><span>${cls.seen} of ${cls.total} cards met in ${CL.id}</span></div>
+            <div class="units-mini">${units}</div></section>
           <section class="sheet pad"><div class="card-h"><h2>Activity</h2><span class="muted small">last 15 weeks</span></div>${heatmap(15)}</section>
         </div>
       </div>
@@ -646,8 +691,9 @@
 
   // ---------- path & lessons ----------
   function viewPath() {
-    const st = started();
-    const rows = C.UNITS.map((U) => {
+    const st = started(), CL = curLevel();
+    if (!UI.openLv) UI.openLv = new Set([CL.id]);
+    const unitRow = (U) => {
       const us = unitStats(U.u), on = st.has(U.u);
       const pct = Math.round(us.mastery * 100);
       const status = !on ? "Not started" : pct >= 90 ? "Mastered" : `${us.seen} of ${us.total} cards met`;
@@ -661,11 +707,33 @@
           ${us.seen < us.total ? `<button class="btn btn-ghost btn-sm" data-act="unit-known" data-u="${U.u}">I know this</button>` : ""}
         </div>
       </article>`;
+    };
+    const secs = LEVELS.map((L, i) => {
+      const ls = levelStats(L), open = UI.openLv.has(L.id), us = unitsOf(L);
+      const pct = Math.round((ls.total ? ls.seen / ls.total : 0) * 100);
+      return `<section class="level lv-${ls.done ? "done" : ls.on ? "on" : "off"}" id="lv-${L.id}">
+        <header class="sheet level-h">
+          <div class="lv-badge" aria-hidden="true">${L.id}</div>
+          <div class="lv-text">
+            <div class="eyebrow">Section ${i + 1} · ${esc(L.de)}${L === CL && LEVELS.length > 1 ? " · you are here" : ""}</div>
+            <h2>${L.id}<small>${esc(L.en)}</small></h2>
+            <p class="muted small"><b>Goal:</b> ${esc(L.can)}</p>
+            <div class="unit-meta"><span class="bar green"><i style="width:${pct}%"></i></span><span>${ls.done ? "Every card met" : `${ls.seen} of ${ls.total} cards met`}</span><span>${ls.on} of ${ls.units} unit${ls.units === 1 ? "" : "s"} started</span><span>${ls.words} words</span></div>
+          </div>
+          <div class="lv-actions">
+            ${!ls.on ? `<button class="btn btn-accent" data-act="level-start" data-l="${L.id}">Start ${L.id}</button>` : ""}
+            <button class="btn btn-sm" data-act="level-toggle" data-l="${L.id}" aria-expanded="${open}">${open ? "Hide units" : `Show ${ls.units} unit${ls.units === 1 ? "" : "s"}`}</button>
+            ${ls.seen < ls.total ? `<button class="btn btn-ghost btn-sm" data-act="level-known" data-l="${L.id}">I know ${L.id}</button>` : ""}
+          </div>
+        </header>
+        ${open ? `<div class="path">${us.map(unitRow).join("")}</div>` : ""}
+      </section>`;
     }).join("");
+    const jump = LEVELS.length < 2 ? "" : `<nav class="lv-jump" aria-label="Jump to a section">${LEVELS.map((L) => `<button class="lv-pill ${L === CL ? "cur" : ""}" data-act="level-jump" data-l="${L.id}">${L.id}</button>`).join("")}</nav>`;
     return `<div class="stack">
-      <div class="section-h"><div><div class="eyebrow">Lernpfad · A1</div><h1 style="font-size:var(--t-2xl)">Your path</h1></div></div>
-      <p class="muted prose">Each unit starts with a short lesson that explains the grammar. Start a unit and its new cards join your daily practice, a few at a time. Already know a unit? Mark it as known and its cards come back once for a quick check instead.</p>
-      <div class="path">${rows}</div></div>`;
+      <div class="section-h"><div><div class="eyebrow">Lernpfad · ${LEVELS[0].id}${LEVELS.length > 1 ? " → " + LEVELS[LEVELS.length - 1].id : ""}</div><h1 style="font-size:var(--t-2xl)">Your path</h1></div>${jump}</div>
+      <p class="muted prose">The course runs in sections, one per level, and each section is a row of units. Every unit starts with a short lesson that explains the grammar. Start a unit and its new cards join your daily practice, a few at a time. Already know a unit or a whole level? Mark it as known and its cards come back once for a quick check instead.</p>
+      <div class="levels">${secs}</div></div>`;
   }
   function viewLesson() {
     const U = C.UNITS.find((x) => x.u === UI.lessonU) || C.UNITS[0];
@@ -676,7 +744,7 @@
     return `<div class="lesson">
       <nav class="lesson-toc" aria-label="Sections"><button data-act="nav" data-v="path">← All units</button>${toc}</nav>
       <article class="sheet lesson-body">
-        <div class="eyebrow">Unit ${U.u} · ${U.min} min read</div>
+        <div class="eyebrow">${levelOf(U.u).id} · Unit ${U.u} · ${U.min} min read</div>
         <h1>${esc(U.de)}</h1>
         <p class="lede">${esc(U.en)}. Tap any German with a speaker to hear it.</p>
         ${secs}
@@ -689,7 +757,7 @@
             <textarea id="askq" rows="2" placeholder="e.g. Why is it 'den Apfel' but 'die Banane'?">${esc(UI.askQ)}</textarea>
             <div class="row"><button class="btn btn-claude" data-act="lesson-ask" data-u="${U.u}">Ask</button><button class="btn btn-ghost btn-sm" data-act="claude-stop" hidden id="ask-stop">Stop</button></div>
             <div class="claude-out" id="askout">${UI.askOut && UI.askOut.u === U.u ? md(UI.askOut.text) : ""}</div></div>` : ""}
-          ${nextU ? `<button class="link" data-act="lesson" data-u="${nextU.u}">Next lesson: Unit ${nextU.u} · ${esc(nextU.de)} →</button>` : ""}
+          ${nextU ? `<button class="link" data-act="lesson" data-u="${nextU.u}">${levelOf(nextU.u) !== levelOf(U.u) ? `${levelOf(nextU.u).id} starts here` : "Next lesson"}: Unit ${nextU.u} · ${esc(nextU.de)} →</button>` : ""}
         </div>
       </article></div>`;
   }
@@ -702,11 +770,13 @@
     else if (mode === "extra") items = E.buildExtra(cx, opts.unit == null ? null : opts.unit, 12);
     else if (mode === "drill") items = E.buildDrill(opts.concept, 10);
     else if (mode === "new") items = E.newCards(cx).slice(0, 5).map((id) => ({ k: "card", id, isNew: true }));
+    else if (mode === "art") items = E.buildArticles(cx, opts.scope, opts.size, t);
     if (!items.length) {
-      toast(mode === "extra" ? "Nothing to practise here yet. Start the unit: its cards join your daily practice first." : "Nothing to practise right now.");
+      toast(mode === "art" ? "There are no nouns in this deck yet. Pick another deck." : mode === "extra" ? "Nothing to practise here yet. Start the unit: its cards join your daily practice first." : "Nothing to practise right now.");
       return;
     }
-    UI.session = { mode, concept: opts.concept || null, unit: opts.unit == null ? null : opts.unit, items, base: items.length, pos: 0, xp: 0, combo: 0, maxCombo: 0,
+    clearTimeout(RT.autoT);
+    UI.session = { mode, concept: opts.concept || null, unit: opts.unit == null ? null : opts.unit, scope: opts.scope || null, items, base: items.length, pos: 0, xp: 0, combo: 0, maxCombo: 0,
       answered: 0, correct: 0, wrong: 0, almost: 0, requeues: 0, introduced: [], results: [], started: t };
     UI.view = "session";
     UI.drawer = null;
@@ -720,7 +790,10 @@
     while (s.pos < s.items.length) {
       const it = s.items[s.pos];
       try {
-        if (it.k === "card") {
+        if (it.k === "art") {
+          const card = CAT.cards.get(it.id);
+          if (card && card.e && card.e.art && !card.e.plOnly) ex = E.articleEx(card);
+        } else if (it.k === "card") {
           const card = CAT.cards.get(it.id), st = S.cards[it.id];
           if (card && !(st && st.sus)) ex = E.exerciseForCard(card, st, ctx());
         } else ex = E.exerciseForConcept(it.c, ctx());
@@ -746,7 +819,14 @@
     s.pendingXp = xpGain(s, r.verdict);
     if (S.prof.settings.autoSay && s.ex.sayAfter) Speech.say(s.ex.sayAfter);
     render();
+    // flash cards: a right answer turns the card over and moves on by itself
+    clearTimeout(RT.autoT);
+    if (artAuto(s)) {
+      const at = s.items[s.pos];
+      RT.autoT = setTimeout(() => { if (UI.session === s && s.items[s.pos] === at && s.phase === "feedback" && !UI.drawer && !s.claude) commit(); }, 1500);
+    }
   }
+  const artAuto = (s) => s.items[s.pos].k === "art" && s.res && s.res.verdict === "correct" && !!S.prof.settings.artAuto;
   function checkNow() {
     const s = UI.session, ex = s.ex;
     if (!s || s.phase !== "ask") return;
@@ -810,7 +890,16 @@
     const ex = s.ex, it = s.items[s.pos], t = Date.now();
     if (ex.kind === "intro" ? s.phase !== "intro" : s.phase !== "feedback") return;
     let grade = ex.kind === "intro" ? introGrade || "good" : s.grade, xp = 0;
-    if (it.k === "card" && ex.card) {
+    clearTimeout(RT.autoT);
+    if (it.k === "art") {
+      // the noun's own article record; a repeat inside the same round is practice and doesn't count twice
+      const ok = s.res.verdict === "correct", key = E.artKey(it.id);
+      if (!it.again) {
+        S.cards[key] = E.articleGrade(S.cards[key], ok, t);
+        S.prof.stats.art++; if (ok) S.prof.stats.artOk++;
+      }
+      if (!ok && (it.tries || 0) < 2) s.items.splice(Math.min(s.items.length, s.pos + 4), 0, { k: "art", id: it.id, again: true, tries: (it.tries || 0) + 1 });
+    } else if (it.k === "card" && ex.card) {
       const prev = S.cards[it.id];
       const wasNew = !prev || prev.s === "new";
       if (it.extra && !wasNew) {
@@ -844,8 +933,9 @@
       p.bestCombo = Math.max(p.bestCombo, s.combo);
       s.answered++;
       if (ok) s.correct++; else if (r.verdict === "wrong") s.wrong++; else s.almost++;
-      if (!ok) logMistake(it, ex, r);
-      s.results.push({ v: r.verdict, key: mistakeKey(it, ex), q: stripHtml(ex.plain || ex.title), a: r.gaveUp ? "" : String(r.user || ""), c: correctPlain(ex), k: failedConcept(ex, r), m: r.mark });
+      if (!ok && it.k !== "art") logMistake(it, ex, r);
+      s.results.push({ v: r.verdict, key: mistakeKey(it, ex), q: stripHtml(ex.plain || ex.title), a: r.gaveUp ? "" : String(r.user || ""), c: correctPlain(ex), k: failedConcept(ex, r), m: r.mark,
+        id: it.k === "art" ? it.id : undefined, again: it.again ? 1 : undefined });
       const day = dayRec(); day.n++; if (ok) day.ok++;
     }
     s.xp += xp; S.prof.xp += xp; dayRec().xp += xp;
@@ -880,7 +970,8 @@
   function quitSession() {
     const s = UI.session;
     if (!s) return;
-    if (!s.answered && !s.introduced.length) { UI.session = null; UI.view = "home"; render(); return; }
+    clearTimeout(RT.autoT);
+    if (!s.answered && !s.introduced.length) { UI.session = null; UI.view = s.mode === "art" ? "art" : "home"; render(); return; }
     finishSession();
   }
 
@@ -938,6 +1029,22 @@
     const notes = r.notes && r.notes.length ? `<ul class="fb-notes">${r.notes.map((n) => `<li>${n}</li>`).join("")}</ul>` : "";
     let why = "";
     try { why = ex.explain ? ex.explain(r) : ""; } catch (e) { why = ""; }
+    if (it.k === "art") {
+      const e = CAT.cards.get(it.id).e;
+      return `<div class="fb fb-${v} fb-art">
+        <div class="fb-verdict"><span class="fb-word">${W[0]}</span><span class="fb-en">${v === "correct" ? W[1] : r.gaveUp ? "Here it is" : `not ${esc(String(r.user || ""))}`}</span>${s.pendingXp ? `<span class="fb-xp xp-pop">+${s.pendingXp} XP</span>` : ""}</div>
+        ${why}
+        <div class="fb-actions">
+          ${RT.sample ? `<button class="btn btn-claude btn-sm" data-act="askwhy">${I.sparkle} Ask Claude why</button>` : ""}
+          <button class="btn btn-ghost btn-sm" data-act="card" data-id="${esc(it.id)}">Open card</button>
+          <span class="spacer"></span>
+          <button class="btn btn-primary" data-act="next" id="go">Next ${I.arrow}</button>
+        </div>
+        <div class="claude-why" id="cw" ${s.claude ? "" : "hidden"}>${s.claude ? `<div class="claude-label">${I.sparkle} Claude</div><div class="claude-out">${md(s.claude)}</div>` : ""}</div>
+        ${artAuto(s) && !s.claude ? `<div class="auto-bar" aria-hidden="true"><i></i></div>` : ""}
+        ${e.note ? `<p class="muted small">${esc(e.note)}</p>` : ""}
+      </div>`;
+    }
     const canOverride = (ex.kind === "type" || ex.kind === "cloze") && v !== "correct" && !r.gaveUp;
     const canEasy = v === "correct" && it.k === "card" && !it.extra && ex.card;
     return `<div class="fb fb-${v}">
@@ -956,14 +1063,18 @@
   function viewSession() {
     const s = UI.session, ex = s.ex, it = s.items[s.pos];
     const st = it.k === "card" ? S.cards[it.id] : null;
-    const chip = it.k === "concept" ? `<span class="chip chip-weak">${it.drill ? "Drill" : "Weak spot"}</span>` :
+    const isArt = it.k === "art", artE = isArt ? CAT.cards.get(it.id).e : null;
+    const chip = isArt ? (it.again ? `<span class="chip chip-learning">Once more</span>` : "") : it.k === "concept" ? `<span class="chip chip-weak">${it.drill ? "Drill" : "Weak spot"}</span>` :
       it.extra ? `<span class="chip">Extra practice</span>` : !st || st.s === "new" ? `<span class="chip chip-new">New</span>` :
         st.s !== "review" ? `<span class="chip chip-learning">Learning</span>` : `<span class="chip">Review</span>`;
     const pct = Math.round((s.pos / s.items.length) * 100);
     const fb = s.phase === "feedback";
     const vcls = fb ? "v-" + s.res.verdict : "";
     let body = "";
-    const promptBlock = () => `<div class="ex-prompt">${ex.kind === "clock" ? `<div class="clock-wrap">${clockSvg(ex.clock.h, ex.clock.m)}${ex.prompt}</div>` : ex.prompt}` +
+    // a flash card turns over: once answered, the noun shows its article, its colour and its plural
+    const flashBack = () => `<div class="ex-prompt"><span class="big-de g-${artE.art}">${esc(artE.art)} ${esc(artE.word)}</span>${sayBtn(artE.de)}` +
+      `<div class="ex-sub">${esc(artE.en)}${artE.plural ? ` · <span class="g-pl">die ${esc(artE.plural)}</span>` : ""}</div></div>`;
+    const promptBlock = () => isArt && fb ? flashBack() : `<div class="ex-prompt">${ex.kind === "clock" ? `<div class="clock-wrap">${clockSvg(ex.clock.h, ex.clock.m)}${ex.prompt}</div>` : ex.prompt}` +
       `${ex.say && ex.kind !== "type" ? sayBtn(ex.say) : ""}${ex.sub ? `<div class="ex-sub">${esc(ex.sub)}</div>` : ""}</div>`;
     const askActions = (checkBtn) => fb ? "" : `<div class="ex-actions">${checkBtn ? `<button class="btn btn-primary" data-act="check" ${checkBtn === "off" ? "disabled" : ""}>Check</button>` : ""}<button class="btn btn-ghost" data-act="dontknow">I don't know</button><span class="spacer"></span><span class="kbd-hint">${checkBtn ? "Enter = check" : `Keys 1–${(ex.options || []).length}`}</span></div>`;
     if (ex.kind === "intro") {
@@ -1004,7 +1115,7 @@
         <div class="prog" role="progressbar" aria-label="Session progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>
         <div class="sess-stat"><span class="combo ${s.combo >= 5 ? "hot" : ""}">${s.combo >= 3 ? `${s.combo} in a row${comboMult(s.combo) > 1 ? " · ×" + comboMult(s.combo) : ""}` : `${s.pos + 1} / ${s.items.length}`}</span><span>${s.xp} XP</span></div>
       </div>
-      <article class="sheet ex-sheet">
+      <article class="sheet ex-sheet ${isArt ? "flash" : ""}">
         <div class="ex-main">
           <div class="ex-eyebrow"><span class="eyebrow">${esc(ex.tag || "")}</span>${chip}</div>
           <h2 class="ex-title">${esc(ex.title)}</h2>
@@ -1020,6 +1131,7 @@
     if (!s) return viewHome();
     const acc = s.answered ? s.correct / s.answered : 1;
     const note = NOTE(acc);
+    if (s.mode === "art") return summaryArt(s, acc, note);
     const conceptLabel = s.concept && C.CONCEPTS[s.concept] ? C.CONCEPTS[s.concept].label : "";
     const title = s.mode === "drill" ? (s.drillWon ? "Weak spot beaten" : "Not beaten yet") : "Session done";
     const sub = s.mode === "drill" ? (s.drillWon ? `${esc(conceptLabel)}: ${s.correct} of ${s.answered}. +30 XP bonus.` : `${esc(conceptLabel)}: ${s.correct} of ${s.answered}. You need 8 of 10. Read the explanations below, then try again.`) :
@@ -1058,6 +1170,97 @@
     </div>`;
   }
 
+  function summaryArt(s, acc, note) {
+    const first = s.results.filter((r) => !r.again);
+    const by = { der: [0, 0], die: [0, 0], das: [0, 0] };
+    const missed = [], seen = new Set();
+    for (const r of first) {
+      const card = CAT.cards.get(r.id);
+      if (!card) continue;
+      by[card.e.art][1]++;
+      if (r.v === "correct") by[card.e.art][0]++;
+      else if (!seen.has(r.id)) { seen.add(r.id); missed.push({ e: card.e, id: r.id, a: r.a }); }
+    }
+    const right = first.filter((r) => r.v === "correct").length;
+    const weakN = E.articleDeck(ctx(), "weak").length;
+    const rule = (e) => {
+      const R = e.r && C.RULES[e.r];
+      return R ? `<b>${esc(R.tag)}</b> → ${e.art}` : `<span class="muted">no rule: learn it with its colour</span>`;
+    };
+    return `<div class="summary">
+      <section class="sheet sum-head">
+        ${s.answered ? `<span class="hand" title="German school grades run from 1 (best) to 6">Note ${note[0]} · ${note[1]}</span>` : ""}
+        <h1>Round done</h1><p class="muted">${first.length} noun${first.length === 1 ? "" : "s"}, ${right} right at the first try.${missed.length ? " The ones you missed will come up sooner next time." : " Not one article wrong."}</p>
+        <div class="art-acc">${["der", "die", "das"].map((g) => `<div class="art-tile g-${g}"><b>${g}</b><span class="pc">${by[g][1] ? `${by[g][0]} / ${by[g][1]}` : "–"}</span><small>right this round</small></div>`).join("")}</div>
+        <div class="tiles4">
+          <div class="kpi"><b>${s.answered}</b><span>answers</span></div>
+          <div class="kpi"><b>${Math.round(acc * 100)}%</b><span>correct</span></div>
+          <div class="kpi"><b>+${s.xp}</b><span>XP</span></div>
+          <div class="kpi"><b>${s.maxCombo}</b><span>best run</span></div>
+        </div>
+        ${s.newBadges && s.newBadges.length ? `<div><div class="eyebrow" style="margin:8px 0">New badge${s.newBadges.length > 1 ? "s" : ""}</div><div class="badges">${s.newBadges.map((b) => stamp(b)).join("")}</div></div>` : ""}
+        <div class="row" style="margin-top:6px">
+          <button class="btn btn-primary" data-act="art-start" data-scope="${esc(s.scope || "")}">Another round</button>
+          ${weakN ? `<button class="btn" data-act="art-start" data-scope="weak">Only my mistakes (${weakN})</button>` : ""}
+          <button class="btn" data-act="nav" data-v="art">Change deck</button>
+          <button class="btn btn-ghost" data-act="nav" data-v="home">Back to today</button>
+        </div>
+      </section>
+      ${missed.length ? `<section class="sheet pad"><div class="card-h"><h2>Look at these again</h2><span class="muted small">tap a noun for its card</span></div>
+        <div class="art-miss-list">${missed.map((m) => `<div class="art-miss"><button class="link g-${m.e.art}" data-act="card" data-id="${esc(m.id)}">${esc(m.e.de)}</button><span class="muted">${esc(m.e.en)}</span><span class="small">${rule(m.e)}</span></div>`).join("")}</div></section>` : ""}
+    </div>`;
+  }
+
+  // ---------- article trainer ----------
+  function viewArticles() {
+    const cx = ctx(), set = S.prof.settings, scope = artScope(), size = artSize();
+    const deck = E.articleDeck(cx, scope), stats = E.articleStats(cx, deck), all = E.articleStats(cx, E.articleDeck(cx, "all"));
+    const n = (sc) => E.articleDeck(cx, sc).length;
+    const o = (v, l) => `<option value="${v}" ${scope === v ? "selected" : ""}>${esc(l)} (${n(v)})</option>`;
+    const opts = `<optgroup label="Decks">${o("met", "Nouns I've met so far")}${o("weak", "My article mistakes")}${S.custom.some((c) => c.t === "n") ? o("mine", "My own cards") : ""}${o("all", "Every noun in the course")}</optgroup>` +
+      `<optgroup label="Sections">${LEVELS.map((L) => o(L.id, `All of ${L.id} · ${L.en}`)).join("")}</optgroup>` +
+      LEVELS.map((L) => `<optgroup label="${L.id} units">${unitsOf(L).map((U) => o("u:" + U.u, `Unit ${U.u} · ${U.de}`)).join("")}</optgroup>`).join("");
+    const tile = (g) => {
+      const x = all.by[g];
+      return `<div class="art-tile g-${g}"><b>${g}</b><span class="pc">${x.n ? Math.round((x.k / x.n) * 100) + "%" : "–"}</span><small>${x.n ? `${x.k} of ${x.n} right` : "not tried yet"}</small></div>`;
+    };
+    const tricky = all.tricky.slice(0, 14);
+    const rules = { der: [], die: [], das: [] };
+    for (const [id, R] of Object.entries(C.RULES)) {
+      if (!R.g || !rules[R.g] || !C.CONCEPTS["gr:" + id] || id.startsWith("ex") || R.tag === "exception") continue;
+      if (![...E.NOUNS, ...E.DEMO].some((x) => x.r === id && !x.plOnly)) continue;
+      rules[R.g].push(`<button class="chip chip-btn" data-act="drill" data-c="gr:${esc(id)}" title="${esc(stripHtml(R.text))} ${esc(R.ex)}">${esc(R.tag)}</button>`);
+    }
+    const empty = !deck.length;
+    return `<div class="stack">
+      <div class="section-h"><div><div class="eyebrow">Artikeltrainer</div><h1 style="font-size:var(--t-2xl)"><span class="g-der">der</span>, <span class="g-die">die</span> or <span class="g-das">das</span>?</h1></div></div>
+      <p class="muted prose">Flash cards with nothing but the noun. You pick the article, and the card turns over in the article's colour with the reason: the ending or the meaning that decides it, or an honest “no rule, learn it with its colour”. Nouns you miss come back sooner and more often.</p>
+      <div class="cols">
+        <section class="sheet pad stack">
+          <div class="card-h" style="margin:0"><h2>Start a round</h2></div>
+          <div class="field"><label for="art-scope">Deck</label><select id="art-scope" data-set="artScope" style="width:100%">${opts}</select>
+            <span class="help">${empty ? (scope === "weak" ? "No article mistakes to fix right now. Pick another deck." : "This deck has no nouns yet. Pick another one.") : `${deck.length} noun${deck.length === 1 ? "" : "s"} · ${stats.known} known · ${stats.tricky.length} to fix`}</span></div>
+          <div class="field"><span class="lbl" id="art-size-l">Cards per round</span><div class="seg" role="group" aria-labelledby="art-size-l">${[10, 20, 30, 50].map((k) => `<button type="button" data-act="art-size" data-n="${k}" aria-pressed="${size === k}">${k}</button>`).join("")}</div></div>
+          <label class="check"><input type="checkbox" data-set="artAuto" ${set.artAuto ? "checked" : ""}><span>After a right answer, go to the next card by itself</span></label>
+          <div class="row"><button class="btn btn-primary btn-lg" data-act="art-start" ${empty ? "disabled" : ""}>Start · ${Math.min(size, deck.length) || size} cards ${I.arrow}</button><span class="muted small kbd-hint">Keys 1, 2, 3 = der, die, das</span></div>
+        </section>
+        <section class="sheet pad stack">
+          <div class="card-h" style="margin:0"><h2>Your articles</h2><span class="muted small">every round so far</span></div>
+          <div class="art-acc">${tile("der")}${tile("die")}${tile("das")}</div>
+          <div class="unit-meta" style="margin:0"><span class="bar green"><i style="width:${deck.length ? Math.round((stats.known / deck.length) * 100) : 0}%"></i></span><span>${stats.known} of ${deck.length} nouns in this deck known (right three times running)</span></div>
+          ${tricky.length ? `<div class="stack" style="gap:8px"><div class="card-h" style="margin:0"><h3 style="font-size:var(--t-md)">These keep slipping</h3><button class="link" data-act="art-start" data-scope="weak">Train only these</button></div>
+            <div class="chips">${tricky.map((x) => `<button class="chip chip-btn" data-act="card" data-id="${esc(x.e.id)}"><span class="g-${x.e.art}">${esc(x.e.de)}</span></button>`).join("")}</div></div>` :
+            `<div class="empty">Nouns whose article you get wrong collect here, so you can train just those.</div>`}
+        </section>
+      </div>
+      <section class="sheet pad stack">
+        <div class="card-h" style="margin:0"><h2>Endings that give the article away <small>Faustregeln</small></h2><span class="muted small">tap one for a 10-question drill</span></div>
+        <div class="rules3">${["der", "die", "das"].map((g) => `<div><h3 class="g-${g}">${g}</h3><div class="chips">${rules[g].join("") || `<span class="muted small">none yet</span>`}</div></div>`).join("")}</div>
+        <p class="muted small">A rule covers roughly every second noun. For the others there is nothing to work out: learn the noun together with its article, and picture it in the article's colour.</p>
+      </section>
+    </div>`;
+  }
+
   // ---------- cards browser ----------
   function cardMatches(card, q) {
     if (!q) return true;
@@ -1067,7 +1270,7 @@
   function filteredCards() {
     const q = UI.q.trim().toLowerCase();
     return CAT.order.map((id) => CAT.cards.get(id)).filter((card) => {
-      if (UI.fu !== "all" && String(card.u) !== UI.fu) return false;
+      if (UI.fu !== "all" && (UI.fu.startsWith("L:") ? !card.u || levelOf(card.u).id !== UI.fu.slice(2) : String(card.u) !== UI.fu)) return false;
       const st = S.cards[card.id];
       if (UI.fs !== "all") {
         if (UI.fs === "leech" ? !(st && st.l >= 3) : UI.fs === "suspended" ? !(st && st.sus) : E.statusOf(st) !== UI.fs || (st && st.sus)) return false;
@@ -1079,12 +1282,13 @@
     const list = filteredCards();
     if (!list.length) return `<div class="empty">No cards match. Try another filter, or add your own card.</div>`;
     const head = `<div class="deck-row deck-head"><span>German</span><span>English</span><span>Unit</span><span>Status</span><span>Next</span></div>`;
-    return head + list.map((card) => {
+    const MAX = 250, more = list.length > MAX ? `<div class="empty" style="margin:12px">Showing the first ${MAX} of ${list.length} cards. Search, or pick a section or unit, to narrow the list.</div>` : "";
+    return head + list.slice(0, MAX).map((card) => {
       const st = S.cards[card.id], status = st && st.sus ? "suspended" : E.statusOf(st);
       const de = card.kind === "v" ? `<span class="${card.e.t === "n" ? "g-" + (card.e.plOnly ? "pl" : card.e.art) : ""}">${esc(card.e.de)}</span>` : `${esc(card.sk.title)}`;
       const en = card.kind === "v" ? esc(card.e.en) : `<span class="muted">grammar skill</span>`;
       return `<button class="deck-row" data-act="card" data-id="${esc(card.id)}"><span class="dd">${de}</span><span class="de">${en}</span><span class="du">${card.u ? card.u : "mine"}</span><span class="ds"><span class="chip chip-${status}">${status}${st && st.l >= 3 ? " · tricky" : ""}</span></span><span class="dn">${relDue(st)}</span></button>`;
-    }).join("");
+    }).join("") + more;
   }
   function statusCounts() {
     const c = { new: 0, learning: 0, young: 0, mature: 0 };
@@ -1092,7 +1296,8 @@
     return `<span class="chip chip-new">${c.new} new</span><span class="chip chip-learning">${c.learning} learning</span><span class="chip chip-young">${c.young} young</span><span class="chip chip-mature">${c.mature} mature (21+ days)</span>`;
   }
   function viewCards() {
-    const units = C.UNITS.map((U) => `<option value="${U.u}" ${UI.fu === String(U.u) ? "selected" : ""}>Unit ${U.u} · ${esc(U.de)}</option>`).join("");
+    const units = LEVELS.map((L) => `<optgroup label="${L.id} · ${esc(L.en)}"><option value="L:${L.id}" ${UI.fu === "L:" + L.id ? "selected" : ""}>All of ${L.id}</option>` +
+      unitsOf(L).map((U) => `<option value="${U.u}" ${UI.fu === String(U.u) ? "selected" : ""}>Unit ${U.u} · ${esc(U.de)}</option>`).join("") + `</optgroup>`).join("");
     const sts = [["all", "Any status"], ["new", "New"], ["learning", "Learning"], ["young", "Young"], ["mature", "Mature"], ["leech", "Tricky (3+ lapses)"], ["suspended", "Paused"]]
       .map(([v, l]) => `<option value="${v}" ${UI.fs === v ? "selected" : ""}>${l}</option>`).join("");
     return `<div class="stack">
@@ -1102,7 +1307,7 @@
       <section class="sheet">
         <div class="toolbar pad" style="margin:0;padding-bottom:12px">
           <input type="search" id="cq" class="search" placeholder="Search German or English" value="${esc(UI.q)}" aria-label="Search cards">
-          <select id="fu" aria-label="Unit"><option value="all">All units</option><option value="0" ${UI.fu === "0" ? "selected" : ""}>My cards</option>${units}</select>
+          <select id="fu" aria-label="Section or unit"><option value="all">All units</option><option value="0" ${UI.fu === "0" ? "selected" : ""}>My cards</option>${units}</select>
           <select id="fs" aria-label="Status">${sts}</select>
         </div>
         <div class="deck" id="deck">${deckRows()}</div>
@@ -1137,7 +1342,7 @@
       <div class="write">
         <div class="stack">
           <section class="sheet task">
-            <div class="eyebrow">Task · Unit ${w.u}</div>
+            <div class="eyebrow">Task · ${levelOf(w.u).id} · Unit ${w.u}</div>
             <h1>${esc(w.task)}</h1>
             ${words ? `<div class="stack" style="gap:6px"><span class="muted small">Try to use some of these:</span><div class="chips">${words}</div></div>` : ""}
             ${w.weak ? `<p class="small"><b>Your weak spot:</b> ${esc(w.weak)}. Try to use it once.</p>` : ""}
@@ -1196,7 +1401,8 @@
     if (!RT.sample) return;
     UI.write.text = text;
     const concepts = Object.entries(C.CONCEPTS).filter(([id]) => !id.startsWith("gr:")).map(([id, k]) => `${id}: ${k.label}`).join("\n");
-    const prompt = `You are a patient, precise German teacher. Your student is an English speaker at level A1.
+    const lvl = levelOf(UI.write.u || 1).id;
+    const prompt = `You are a patient, precise German teacher. Your student is an English speaker at level ${lvl} (CEFR).
 
 Task they were given: ${UI.write.task}
 Their text:
@@ -1207,7 +1413,7 @@ ${text.slice(0, 3000)}
 Check the text. Fix only real errors (grammar, spelling, capitalisation, noun gender, case, word order, wrong word). Keep their meaning and their simple style; do not rewrite for elegance.
 
 Reply with only a JSON object:
-{"corrected": "the full corrected text", "verdict": "perfect" | "good" | "needs_work", "mistakes": [{"wrong": "the wrong words exactly as written", "right": "the corrected words", "explanation": "one or two plain English sentences an A1 learner understands", "concept": "one id from the list below, or other"}], "praise": "one short sentence about something they did well", "tip": "one short, concrete next step"}
+{"corrected": "the full corrected text", "verdict": "perfect" | "good" | "needs_work", "mistakes": [{"wrong": "the wrong words exactly as written", "right": "the corrected words", "explanation": "one or two plain English sentences a learner at that level understands", "concept": "one id from the list below, or other"}], "praise": "one short sentence about something they did well", "tip": "one short, concrete next step"}
 At most 8 mistakes. If the text is not German, return an empty mistakes list and say so in tip.
 
 Concept ids:
@@ -1239,7 +1445,7 @@ ${concepts}`;
 
   // The same check as "Check my German", phrased for pasting into a normal Claude chat.
   function writingPromptForChat(text) {
-    return `You are a patient, precise German teacher. I'm an English speaker learning German at level A1.
+    return `You are a patient, precise German teacher. I'm an English speaker learning German at level ${levelOf(UI.write.u || 1).id}.
 
 My task: ${UI.write.task}
 
@@ -1309,7 +1515,7 @@ Reply with:
     const ex = s.ex, r = s.res;
     let expl = "";
     try { expl = stripHtml(ex.explain ? ex.explain(r) : "").slice(0, 1400); } catch (e) { expl = ""; }
-    const prompt = `You are a friendly, precise German teacher. An English-speaking A1 learner is using a study app and wants to understand this exercise better.
+    const prompt = `You are a friendly, precise German teacher. An English-speaking learner at level ${curLevel().id} (CEFR) is using a study app and wants to understand this exercise better.
 
 Exercise: ${ex.title}
 Prompt: ${stripHtml(ex.plain || "")}
@@ -1318,6 +1524,7 @@ Correct answer: ${correctPlain(ex)}
 The app's explanation: ${expl}
 
 Explain in plain English why the correct answer is right${r.verdict === "correct" ? "" : ", and what their answer suggests they should watch out for"}. Stay under 120 words. Then give 2 new short example sentences that use the same rule, as "German — English". Use **bold** for the German words that matter. No greeting, no preamble.`;
+    clearTimeout(RT.autoT);
     streamInto($("#cw"), prompt, { modelTier: "quick" }, (text) => { if (UI.session === s) s.claude = text; });
   }
   function askLesson(u) {
@@ -1326,13 +1533,14 @@ Explain in plain English why the correct answer is right${r.verdict === "correct
     UI.askQ = q;
     const U = C.UNITS.find((x) => x.u === u);
     const lessonText = U.lesson.map((s) => s.h + ": " + stripHtml(s.html)).join("\n").slice(0, 6000);
-    const prompt = `You are a friendly German teacher helping an English-speaking A1 learner. They are reading this lesson (Unit ${u}: ${U.de}, ${U.en}):
+    const lvl = levelOf(u).id;
+    const prompt = `You are a friendly German teacher helping an English-speaking learner at level ${lvl} (CEFR). They are reading this lesson (Unit ${u}: ${U.de}, ${U.en}):
 
 ${lessonText}
 
 Their question: ${q}
 
-Answer in plain English in under 170 words, with 1–3 short German examples written as "German — English". Use **bold** for the German words that matter. If the question goes beyond A1, answer simply and say it comes later.`;
+Answer in plain English in under 170 words, with 1–3 short German examples written as "German — English". Use **bold** for the German words that matter. If the question goes beyond ${lvl}, answer simply and say it comes later.`;
     const stop = $("#ask-stop"); if (stop) stop.hidden = false;
     streamInto($("#askout"), prompt, {}, (text) => { UI.askOut = { u, text }; if (stop) stop.hidden = true; });
   }
@@ -1349,8 +1557,8 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
   function forecast() {
     const t0 = E.dayStart(Date.now()), nowT = Date.now();
     const counts = new Array(7).fill(0);
-    for (const st of Object.values(S.cards)) {
-      if (!st || st.sus || st.s === "new") continue;
+    for (const [id, st] of Object.entries(S.cards)) {
+      if (!st || st.sus || st.s === "new" || id.startsWith("a:")) continue;
       const idx = st.d <= nowT ? 0 : Math.floor((E.dayStart(st.d) - t0) / E.DAY);
       if (idx >= 0 && idx < 7) counts[idx]++;
     }
@@ -1449,10 +1657,16 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     if (d.type === "card") body = drawerCard(d);
     else if (d.type === "form") body = drawerForm(d);
     else if (d.type === "known") {
-      const U = C.UNITS[d.u - 1], us = unitStats(d.u);
+      const U = unitByN(d.u), us = unitStats(d.u);
       body = `<div class="drawer-h"><h2>Mark Unit ${d.u} as known?</h2>${closeBtn()}</div>
         <p>${us.total - us.seen} cards from <b>${esc(U.de)}</b> will skip the beginner steps and come back once for a check over the next few days. Get one wrong then and it goes back to learning.</p>
         <div class="row"><button class="btn btn-primary" data-act="unit-known-yes" data-u="${d.u}">Mark as known</button><button class="btn" data-act="drawer-close">Cancel</button></div>`;
+    } else if (d.type === "known-lv") {
+      const L = LEVELS.find((x) => x.id === d.l) || LEVELS[0], ls = levelStats(L);
+      body = `<div class="drawer-h"><h2>Mark all of ${L.id} as known?</h2>${closeBtn()}</div>
+        <p>${ls.total - ls.seen} cards from the ${ls.units} units of <b>${L.id} · ${esc(L.en)}</b> will skip the beginner steps. Each one comes back once for a check, spread over the next four weeks so the reviews don't pile up. Get one wrong then and it goes back to learning.</p>
+        <p class="muted small">Not sure about all of it? Mark single units instead, or test yourself first with the article trainer and a unit's Practise button.</p>
+        <div class="row"><button class="btn btn-primary" data-act="level-known-yes" data-l="${L.id}">Mark ${L.id} as known</button><button class="btn" data-act="drawer-close">Cancel</button></div>`;
     } else if (d.type === "reset") {
       body = `<div class="drawer-h"><h2>Reset all progress?</h2>${closeBtn()}</div><div class="confirm"><p>This deletes your card schedules, XP, streak, badges and your own cards${RT.sync === "cloud" ? " from your account and this browser" : FileSave.state === "on" ? " from this app and your save file" : " from this app"}. Copy a backup first if you might want them back.</p>
         <div class="row"><button class="btn btn-danger" data-act="reset-yes">Delete everything</button><button class="btn" data-act="drawer-close">Cancel</button></div></div>`;
@@ -1488,7 +1702,8 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     const st = S.cards[card.id];
     const status = st && st.sus ? "paused" : E.statusOf(st);
     const body = card.kind === "v" ? E.explainWord(card.e) : `<div class="wc"><div class="wc-head"><span class="wc-de">${esc(card.sk.title)}</span></div><div class="skill-sum">${card.sk.sum}</div>${E.lessonLink(card.sk.concepts[0])}</div>`;
-    return `<div class="drawer-h"><span class="eyebrow">${card.u ? "Unit " + card.u : "My card"} · ${card.kind === "v" ? "word" : "grammar skill"}</span>${closeBtn()}</div>
+    const ar = card.kind === "v" && card.e.t === "n" ? S.cards[E.artKey(card.id)] : null;
+    return `<div class="drawer-h"><span class="eyebrow">${card.u ? `${levelOf(card.u).id} · Unit ${card.u}` : "My card"} · ${card.kind === "v" ? "word" : "grammar skill"}</span>${closeBtn()}</div>
       ${body}
       <dl class="dl">
         <dt>Status</dt><dd><span class="chip chip-${status === "paused" ? "suspended" : status}">${status}</span></dd>
@@ -1497,6 +1712,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
         <dt>Ease</dt><dd>${st && st.s !== "new" ? Math.round(st.e * 100) + "%" : "—"}</dd>
         <dt>Reviews</dt><dd>${st ? st.r : 0}</dd>
         <dt>Lapses</dt><dd>${st ? st.l : 0}${st && st.l >= 3 ? " · tricky card" : ""}</dd>
+        ${ar && ar.n ? `<dt>Article trainer</dt><dd>${ar.k} of ${ar.n} right${ar.w ? " · missed last time" : ar.b >= 3 ? " · known" : ""}</dd>` : ""}
       </dl>
       <div class="row">
         ${RT.sample && card.kind === "v" ? `<button class="btn btn-claude btn-sm" data-act="mnemonic" data-id="${esc(card.id)}">${I.sparkle} Memory hook</button>` : ""}
@@ -1554,6 +1770,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
       const u = +el.dataset.u, a = el.dataset.a || null;
       if (UI.view === "session") { UI.drawer = { type: "lesson", u, a }; renderDrawer(); return; }
       UI.view = "lesson"; UI.lessonU = u; UI.lessonA = a; UI.drawer = null;
+      if (UI.openLv) UI.openLv.add(levelOf(u).id);
       if (!S.prof.read[u]) { S.prof.read[u] = Date.now(); Store.touch("profile"); }
       render();
       if (!a) window.scrollTo(0, 0);
@@ -1566,6 +1783,44 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
       render();
     },
     "unit-known": (el) => { UI.drawer = { type: "known", u: +el.dataset.u }; renderDrawer(); },
+    "level-toggle": (el) => { const id = el.dataset.l; if (UI.openLv.has(id)) UI.openLv.delete(id); else UI.openLv.add(id); render(); },
+    "level-jump": (el) => {
+      UI.openLv.add(el.dataset.l);
+      render();
+      const sec = document.getElementById("lv-" + el.dataset.l);
+      if (sec) sec.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+    "level-start": (el) => {
+      const L = LEVELS.find((x) => x.id === el.dataset.l);
+      if (!L) return;
+      const u = unitsOf(L)[0].u;
+      if (!S.prof.started[u]) { S.prof.started[u] = Date.now(); checkBadges(); Store.touch("profile"); }
+      UI.openLv.add(L.id);
+      // new cards come in unit order, so unfinished earlier units would be served first
+      const st = started(), behind = C.UNITS.some((U) => U.u < u && st.has(U.u) && unitStats(U.u).seen < unitStats(U.u).total);
+      toast(behind ? `${L.id} started. New cards from the earlier units you began come first: mark those as known on the path if you've finished them.` :
+        `${L.id} started with Unit ${u}. Read its lesson first; the new cards come in your daily practice.`);
+      ACTIONS.lesson({ dataset: { u: String(u) } });
+    },
+    "level-known": (el) => { UI.drawer = { type: "known-lv", l: el.dataset.l }; renderDrawer(); },
+    "level-known-yes": (el) => {
+      const L = LEVELS.find((x) => x.id === el.dataset.l), t = Date.now();
+      if (!L) return;
+      for (const U of unitsOf(L)) {
+        for (const id of CAT.byUnit[U.u] || []) {
+          const st = S.cards[id];
+          if (!st || st.s === "new") S.cards[id] = Object.assign(E.blankState(), { s: "review", i: 4, r: 1, d: E.dueAt(t, 1 + E.rnd(28)), t });
+        }
+        S.prof.started[U.u] = S.prof.started[U.u] || t;
+      }
+      checkBadges();
+      Store.touch("cards", "profile");
+      UI.drawer = null;
+      toast(`${L.id} marked as known. Its cards come back for a check over the next four weeks.`);
+      render();
+    },
+    "art-start": (el) => startSession("art", { scope: el.dataset.scope || artScope(), size: artSize() }),
+    "art-size": (el) => { S.prof.settings.artSize = +el.dataset.n; Store.touch("profile"); render(); },
     "unit-known-yes": (el) => {
       const u = +el.dataset.u, t = Date.now();
       for (const id of CAT.byUnit[u] || []) {
@@ -1723,11 +1978,11 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     const t = ev.target;
     if (t.dataset && t.dataset.set) {
       const k = t.dataset.set;
-      S.prof.settings[k] = t.type === "checkbox" ? t.checked : k === "voiceName" ? t.value : +t.value;
+      S.prof.settings[k] = t.type === "checkbox" ? t.checked : k === "voiceName" || k === "artScope" ? t.value : +t.value;
       Store.touch("profile");
       if (k === "voiceName" || k === "voiceRate") { Speech.pick(); Speech.say(VOICE_SAMPLE); }
       renderTop();
-      toast("Setting saved.");
+      if (UI.view === "art") render(); else toast("Setting saved.");
     } else if (t.id === "fu") { UI.fu = t.value; refreshDeck(); }
     else if (t.id === "fs") { UI.fs = t.value; refreshDeck(); }
     else if (t.id === "imp" && t.files && t.files[0]) {

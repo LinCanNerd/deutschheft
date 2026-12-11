@@ -5,7 +5,7 @@ index.html is written for the artifact host, which supplies the <html>/<head> sk
 full document, swaps Google Fonts for local copies, and adds a web-app manifest and a service worker so the
 folder works offline: opened from disk (file://) or served over http(s) and installed as a PWA.
 
-Run it again after changing index.html, content.js, engine.js or app.js.
+Run it again after changing index.html or any of the JS_FILES below.
 """
 import hashlib
 import json
@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parent
 OUT = ROOT / "app"
 FONT_DIR = ROOT / "assets" / "fonts"
 ICON_DIR = ROOT / "assets" / "icons"
-JS_FILES = ["content.js", "engine.js", "app.js"]
+JS_FILES = ["content.js", "content-a2.js", "content-b1.js", "engine.js", "app.js"]
 FONTS_URL = ("https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400"
              "&family=Caveat:wght@600;700&family=Jost:wght@400;500;600;700&display=swap")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -29,7 +29,7 @@ HEAD = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="description" content="A1 German practice: spaced-repetition cards, explained grammar drills and weak-spot tracking.">
+<meta name="description" content="German from A1 to B1: spaced-repetition cards, explained grammar drills, an article trainer and weak-spot tracking.">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1E2A26" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
@@ -77,7 +77,7 @@ def main():
     src = (ROOT / "index.html").read_text()
     head_part, body_part = src.split('<div id="app">', 1)
     body_part = '<div id="app">' + body_part
-    head_part = head_part.replace('<meta name="claude:viewport-fit-sides" content="cover">\n', "")
+    head_part = re.sub(r'<meta name="claude:[^>]*>\n', "", head_part)  # hints for the artifact host only
 
     if OUT.exists():
         shutil.rmtree(OUT)
@@ -98,7 +98,7 @@ def main():
     (OUT / "index.html").write_text(html)
 
     manifest = {
-        "name": "Deutschheft", "short_name": "Deutschheft", "description": "A1 German practice with explained grammar and spaced repetition.",
+        "name": "Deutschheft", "short_name": "Deutschheft", "description": "German from A1 to B1 with explained grammar, an article trainer and spaced repetition.",
         "id": "./", "start_url": "./index.html", "scope": "./", "display": "standalone",
         "background_color": "#F1F3F7", "theme_color": "#FFFFFF", "categories": ["education"],
         "icons": [

@@ -39,7 +39,7 @@ cat > "$STAGE/usr/share/applications/$PKG.desktop" <<EOF
 Type=Application
 Name=Deutschheft
 GenericName=German practice
-Comment=A1 German with explained grammar and spaced repetition
+Comment=German from A1 to B1 with explained grammar and spaced repetition
 Exec=$PKG
 Icon=$PKG
 Terminal=false
@@ -88,12 +88,13 @@ Architecture: all
 Depends: python3 (>= 3.7), google-chrome-stable | chromium | chromium-browser | microsoft-edge-stable | brave-browser
 Installed-Size: $(du -sk --exclude=DEBIAN "$STAGE" | cut -f1)
 Maintainer: $MAINTAINER
-Description: A1 German course with spaced repetition and explained grammar
- Deutschheft teaches beginner German (CEFR level A1) in 11 units: short
- lessons, about 380 words and phrases, and 23 grammar skills drilled with
- freshly generated exercises. Every answer comes with an explanation.
- Cards follow a spaced-repetition schedule, and grammar points you get
- wrong become weak spots with their own drills.
+Description: German course from A1 to B1 with explained grammar
+ Deutschheft teaches German from CEFR level A1 to B1 in 31 units: short
+ lessons, about 1,000 words and phrases, and 74 grammar skills drilled
+ with freshly generated exercises. Every answer comes with an explanation.
+ Cards follow a spaced-repetition schedule, grammar points you get wrong
+ become weak spots with their own drills, and an article trainer drills
+ der, die and das with noun flash cards.
  .
  The app runs offline in a Chromium-based browser's app window and keeps
  your progress on this computer, optionally in a JSON save file you choose.
