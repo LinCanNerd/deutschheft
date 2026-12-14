@@ -1690,16 +1690,37 @@
     const rank = (id) => (ctx.state[id].s === "review" ? 1 : 0);
     return due.sort((a, b) => rank(a) - rank(b) || ctx.state[a].d - ctx.state[b].d);
   }
-  function newCards(ctx) {
-    return ctx.cat.order.filter((id) => {
+  function unitNew(ctx, unit) {
+    return (ctx.cat.byUnit[unit] || []).filter((id) => {
       const st = ctx.state[id];
-      return (!st || st.s === "new") && !(st && st.sus) && ctx.started.has(ctx.cat.cards.get(id).u);
+      return !st || (st.s === "new" && !st.sus);
     });
   }
-  function buildDaily(ctx, settings, newToday, now) {
+  function courseUnit(ctx) {
+    const units = C.UNITS;
+    const focus = ctx.prof.chapter && ctx.prof.chapter.u;
+    // Older backups have no chapter selection. Resume at the furthest unit they started.
+    const anchor = units.some((U) => U.u === focus) ? focus :
+      units.reduce((u, U) => (ctx.started.has(U.u) ? U.u : u), units[0].u);
+    return units.find((U) => U.u >= anchor && unitNew(ctx, U.u).length) || null;
+  }
+  function buildChapter(ctx, unit, settings, newToday, now, more = false) {
+    if (!C.CHAPTERS[unit]) return [];
+    const ids = ctx.cat.byUnit[unit] || [];
+    const budget = more ? 5 : Math.max(0, settings.newPerDay - newToday);
+    const fresh = unitNew(ctx, unit).slice(0, Math.min(settings.sessionLen, budget));
+    const due = ids.filter((id) => {
+      const st = ctx.state[id];
+      return st && !st.sus && st.s !== "new" && st.d <= now;
+    }).sort((a, b) => ctx.state[a].d - ctx.state[b].d);
+    return [...due.slice(0, settings.sessionLen - fresh.length).map((id) => ({ k: "card", id })),
+      ...fresh.map((id) => ({ k: "card", id, isNew: true }))];
+  }
+  function buildReview(ctx, settings, newToday, now) {
     const N = settings.sessionLen;
     const due = dueCards(ctx, now);
-    const fresh = newCards(ctx);
+    // Personal cards are independent of the course; introduce them in the review queue.
+    const fresh = unitNew(ctx, 0);
     const newLeft = Math.max(0, settings.newPerDay - newToday);
     const nNew = Math.min(newLeft, fresh.length, Math.max(N - due.length, Math.ceil(N / 5)));
     const reviews = due.slice(0, Math.max(0, N - nNew));
@@ -1799,6 +1820,7 @@
       const p = x.prof;
       for (const k of Object.keys(p.days)) if (k < resetDay) delete p.days[k];
       for (const key of ["started", "read", "badges", "bosses"]) for (const [k, t] of Object.entries(p[key])) if (+t < R) delete p[key][k];
+      if (p.chapter && (+p.chapter.t || 0) < R) delete p.chapter;
       p.mistakes = p.mistakes.filter((m) => m.t >= R);
       p.writing = p.writing.filter((w) => w.t >= R);
       for (const [c, s] of Object.entries(p.concepts)) if ((+s.t || 0) < R) delete p.concepts[c];
@@ -1845,9 +1867,34 @@
       writing: byKey([...pa.writing, ...pb.writing], (w) => String(w.t), 12),
       resetAt: R || undefined,
     });
+    const chapter = [newer.prof.chapter, older.prof.chapter].filter(Boolean).sort((x, y) => y.t - x.t)[0];
+    if (chapter) prof.chapter = chapter;
     if (!prof.resetAt) delete prof.resetAt;
     return { v: 1, updatedAt: Math.max(+a.updatedAt || 0, +b.updatedAt || 0), cards, custom, prof };
   }
+  // LanguageTool offsets are UTF-16 indices, as in JavaScript. Apply only
+  // non-overlapping suggestions with replacements; the original stays in the journal.
+  function proofreadingResult(text, out) {
+    if (!out || !Array.isArray(out.matches)) throw new Error("Missing proofreading results");
+    const matches = out.matches.filter((m) => m && Number.isInteger(m.offset) && Number.isInteger(m.length) &&
+      m.offset >= 0 && m.length >= 0 && m.offset + m.length <= text.length)
+      .sort((a, b) => a.offset - b.offset);
+    let corrected = "", pos = 0;
+    const mistakes = [];
+    for (const m of matches) {
+      if (m.offset < pos) continue;
+      const end = m.offset + m.length;
+      const wrong = text.slice(m.offset, end);
+      const replacement = m.replacements && m.replacements[0] && m.replacements[0].value;
+      const right = typeof replacement === "string" ? replacement : wrong;
+      corrected += text.slice(pos, m.offset) + right;
+      pos = end;
+      mistakes.push({ wrong, right, explanation: String(m.message || "") });
+      if (mistakes.length === 8) break;
+    }
+    return { corrected: corrected + text.slice(pos), mistakes };
+  }
+
   // A stable fingerprint of everything that counts as progress, to tell whether a merge changed anything.
   function progressKey(st) {
     const norm = (x) => (Array.isArray(x) ? x.map(norm) : x && typeof x === "object" ? Object.keys(x).sort().reduce((o, k) => ((o[k] = norm(x[k])), o), {}) : x);
@@ -1860,9 +1907,9 @@
     nounParts, umlautize, pluralOf, verbInfo, ppInfo, pretInfo, num2de, timeDe, possForm,
     matchLevel, bestMatch, check, diff, lev, translit, normSpace,
     schedule, statusOf, mastery, blankState, buildCatalog, customEntry, explainWord, ruleBox, lessonLink,
-    exerciseForCard, exerciseForConcept, recordConcept, conceptList, weakList, conceptAcc, dueCards, newCards, buildDaily, buildExtra, buildDrill,
+    exerciseForCard, exerciseForConcept, recordConcept, conceptList, weakList, conceptAcc, dueCards, unitNew, courseUnit, buildChapter, buildReview, buildExtra, buildDrill,
     levelOfUnit, artKey, articleDeck, buildArticles, articleEx, articleGrade, articleStats,
-    mergeStates, progressKey,
+    mergeStates, progressKey, proofreadingResult,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = root.DH_ENGINE;
 })(typeof window !== "undefined" ? window : globalThis);

@@ -78,6 +78,7 @@ def main():
     head_part, body_part = src.split('<div id="app">', 1)
     body_part = '<div id="app">' + body_part
     head_part = re.sub(r'<meta name="claude:[^>]*>\n', "", head_part)  # hints for the artifact host only
+    head_part = head_part.replace("<title>Deutschheft</title>", "<title>Deutschheft (Local)</title>")
 
     if OUT.exists():
         shutil.rmtree(OUT)
@@ -119,7 +120,7 @@ self.addEventListener("activate", (e) => {{
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 }});
 self.addEventListener("fetch", (e) => {{
-  if (e.request.method !== "GET") return;
+  if (e.request.method !== "GET" || new URL(e.request.url).pathname.startsWith("/api/")) return;
   e.respondWith(caches.match(e.request, {{ ignoreSearch: true }}).then((hit) => hit || fetch(e.request)));
 }});
 """

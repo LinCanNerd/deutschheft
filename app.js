@@ -34,7 +34,27 @@
   const RT = { db: null, refs: null, sample: null, sync: "connecting", syncMsg: "", ctl: null, lastInput: null, autoT: null };
   // Inside Claude the page is framed with window.claude; the offline desktop build runs without it.
   const IN_CLAUDE = !!(window.claude && typeof window.claude.use === "function");
-  const CLAUDE_URL = "https://claude.ai/artifact/BFzYLpAtdphhvZ32DZzzzD";
+  const DESKTOP = !IN_CLAUDE && location.origin === "http://127.0.0.1:47613";
+  const LocalTools = {
+    voice: false, proofreader: false,
+    async load() {
+      if (!DESKTOP) return;
+      try {
+        const response = await fetch("/api/tools", { cache: "no-store" });
+        if (!response.ok) return;
+        const tools = await response.json();
+        this.voice = tools.voice === true;
+        this.proofreader = tools.proofreader === true;
+        if (this.voice) document.body.classList.remove("no-speech");
+        if (UI.view === "write" || UI.view === "profile") safeRender();
+      } catch (e) { /* the static app still works */ }
+    },
+    async post(path, body, signal) {
+      const response = await fetch(`/api/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+      if (!response.ok) throw new Error("Local tool unavailable");
+      return response;
+    },
+  };
 
   function freshState() {
     const t = Date.now();
@@ -57,13 +77,14 @@
     for (const k of ["days", "concepts", "badges", "bosses", "started", "read"]) if (!p[k] || typeof p[k] !== "object" || Array.isArray(p[k])) p[k] = {};
     for (const k of ["mistakes", "writing"]) if (!Array.isArray(p[k])) p[k] = [];
     if (!Object.keys(p.started).length) p.started[1] = Date.now();
+    if (!p.chapter || !C.UNITS.some((U) => U.u === p.chapter.u) || !Number.isFinite(p.chapter.t)) delete p.chapter;
     if (!p.newDay || typeof p.newDay !== "object") p.newDay = { d: "", n: 0 };
     p.xp = +p.xp || 0;
     out.prof = p;
     return out;
   }
   const clone = (x) => JSON.parse(JSON.stringify(x));
-  const hasProgress = (st) => st.prof.xp > 0 || Object.keys(st.cards).length > 0 || st.custom.length > 0;
+  const hasProgress = (st) => st.prof.xp > 0 || Object.keys(st.cards).length > 0 || st.custom.length > 0 || !!st.prof.chapter;
 
   // ---------- storage: the Claude account database when available, this browser otherwise ----------
   const Store = {
@@ -336,7 +357,7 @@
       if (!this.ok) { document.body.classList.add("no-speech"); return; }
       const load = () => {
         try {
-          this.voices = speechSynthesis.getVoices().filter((v) => /^de/i.test(v.lang)).sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
+          this.voices = speechSynthesis.getVoices().filter((v) => /^de/i.test(v.lang) && (!DESKTOP || v.localService)).sort((a, b) => voiceScore(b) - voiceScore(a) || a.name.localeCompare(b.name));
         } catch (e) { this.voices = []; }
         this.pick();
         if (UI && UI.view === "profile" && document.getElementById("set-voice")) safeRender();
@@ -352,23 +373,56 @@
     },
     best() { return this.voices[0] || null; },
     natural(v) { return !!v && voiceScore(v) >= 50; },
-    hasVoice() { return !!this.voice; },
-    say(t, opts, voice) {
+    usesPiper() {
+      return LocalTools.voice && !this.voices.some((v) => v.name === S.prof.settings.voiceName);
+    },
+    hasVoice() { return this.usesPiper() || !!this.voice; },
+    stopAudio() {
+      if (this.request) this.request.abort();
+      if (this.player) { this.player.pause(); this.player.removeAttribute("src"); }
+      if (this.audioURL) URL.revokeObjectURL(this.audioURL);
+      this.request = this.player = this.audioURL = null;
+    },
+    async say(t, opts) {
+      if (!t) return;
+      this.stopAudio();
+      if (this.ok) speechSynthesis.cancel();
+      const rate = (opts && opts.rate) || +S.prof.settings.voiceRate || 0.95;
+      if (this.usesPiper()) {
+        const request = this.request = new AbortController();
+        try {
+          const response = await LocalTools.post("speech", { text: t, rate }, request.signal);
+          const audio = await response.blob();
+          if (request.signal.aborted) return;
+          this.audioURL = URL.createObjectURL(audio);
+          this.player = new Audio(this.audioURL);
+          this.player.onended = () => { if (this.request === request) this.stopAudio(); };
+          await this.player.play();
+          return;
+        } catch (e) {
+          if (request.signal.aborted) return;
+          this.stopAudio();
+          if (!this.voice) { toast("Offline voice unavailable. Reopen Deutschheft from the app launcher to reconnect."); return; }
+        }
+      }
+      this.sayBrowser(t, rate);
+    },
+    sayBrowser(t, rate, voice) {
       if (!this.ok || !t) return;
       try {
         speechSynthesis.cancel();
         const v = voice || this.voice;
+        if (!v && DESKTOP) return; // don't send speech to a network voice from the desktop app
         const u = new SpeechSynthesisUtterance(t);
         u.lang = (v && v.lang) || "de-DE";
         if (v) u.voice = v;
-        const r = S && S.prof ? +S.prof.settings.voiceRate : 0;
-        u.rate = (opts && opts.rate) || r || 0.95;
+        u.rate = rate;
         u.pitch = 1;
         // online voices such as "Google Deutsch" fail without internet; say it again with the best voice on this device
         if (v && v.localService === false && !voice) {
           u.onerror = (ev) => {
             const local = this.voices.find((x) => x.localService);
-            if (local && ev.error !== "interrupted" && ev.error !== "canceled") this.say(t, opts, local);
+            if (local && ev.error !== "interrupted" && ev.error !== "canceled") this.sayBrowser(t, rate, local);
           };
         }
         speechSynthesis.speak(u);
@@ -419,8 +473,7 @@
   const unitByN = (u) => C.UNITS.find((x) => x.u === u);
   const levelOf = (u) => LEVELS.find((L) => u >= L.from && u <= L.to) || LEVELS[0];
   const unitsOf = (L) => C.UNITS.filter((U) => U.u >= L.from && U.u <= L.to);
-  // the level of the furthest unit the learner has started
-  const curLevel = () => levelOf(Math.max(1, ...[...started()].filter((u) => u > 0)));
+  const curLevel = (U = E.courseUnit(ctx())) => U ? levelOf(U.u) : LEVELS[LEVELS.length - 1];
   function levelStats(L) {
     const st = started(), us = unitsOf(L);
     let total = 0, seen = 0, m = 0, on = 0, words = 0;
@@ -586,66 +639,63 @@
     return `<div class="heat" role="img" aria-label="Daily XP for the last ${weeks} weeks">${cells}</div>` +
       `<div class="heat-legend"><span>Less</span>${[0, 1, 2, 3, 4].map((l) => `<i class="l${l}"></i>`).join("")}<span>More</span><span style="margin-left:auto">Darkest = ${goal * 2}+ XP</span></div>`;
   }
-  function nextStep() {
-    const ups = [...started()].filter((u) => u > 0);
-    const maxU = Math.max(...ups);
-    if (!S.prof.read[maxU]) return { kind: "read", u: maxU };
-    if (E.newCards(ctx()).length === 0 && unitByN(maxU + 1)) return { kind: "unit", u: maxU + 1 };
-    return null;
+  const chapterPlan = (u, more = false) => E.buildChapter(ctx(), u, S.prof.settings, newToday(), Date.now(), more);
+  const reviewPlan = () => E.buildReview(ctx(), S.prof.settings, newToday(), Date.now());
+  function chapterAction(U, primary, plan = chapterPlan(U.u)) {
+    const cls = primary ? " btn-primary" : "";
+    if (!S.prof.read[U.u]) return `<button class="btn${cls}" data-act="lesson" data-u="${U.u}">Read the lesson · ${U.min} min ${I.arrow}</button>`;
+    if (plan.length) return `<button class="btn${cls}" data-act="chapter-practice" data-u="${U.u}">Practise this chapter ${I.arrow}</button>`;
+    return `<button class="btn${cls}" data-act="chapter-practice" data-u="${U.u}" data-more="1">Learn extra cards in this chapter</button>`;
+  }
+  function chapterTry(U) {
+    const ch = C.CHAPTERS[U.u];
+    return `<div class="chapter-try">
+      <div class="eyebrow">Your turn · try it aloud</div>
+      <p>${esc(ch.mission)}</p>
+      <details><summary>Show an example</summary>
+        <p><b lang="de">${esc(ch.de)}</b> ${sayBtn(ch.de)}</p>
+        <p class="muted small">${esc(ch.en)}</p>
+      </details>
+    </div>`;
   }
   function viewHome() {
-    const t = Date.now(), cx = ctx();
-    const plan = E.buildDaily(cx, S.prof.settings, newToday(), t);
+    const cx = ctx(), plan = reviewPlan();
     const n = plan.items.length, k = plan.counts;
     const d = new Date();
-    const mins = Math.max(1, Math.round((k.review * 12 + k.fresh * 34 + k.weak * 15) / 60));
     const weak = E.weakList(S.prof);
-    const ns = nextStep(), NU = ns ? unitByN(ns.u) : null;
+    const U = E.courseUnit(cx), CL = curLevel(U);
     const lv = level(S.prof.xp);
     const g = S.prof.settings.goal, tx = todayXP(), st = streak();
-    // new cards from a unit whose lesson is still unread: the rule comes first
-    const lessonFirst = n && k.fresh && ns && ns.kind === "read";
-    const newLevel = ns && ns.kind === "unit" && levelOf(ns.u) !== levelOf(ns.u - 1);
-    let hero;
-    if (n) {
-      const LU = lessonFirst ? NU : null;
-      hero = `<h1><em>${n}</em> to practise</h1>
-        <div class="counts">
-          ${k.review ? `<span class="count"><b>${k.review}</b> reviews</span>` : ""}
-          ${k.fresh ? `<span class="count new"><b>${k.fresh}</b> new</span>` : ""}
-          ${k.weak ? `<span class="count weak"><b>${k.weak}</b> weak-spot drills</span>` : ""}
-        </div>
-        ${lessonFirst ? `<p class="muted small">Today's new cards come from Unit ${ns.u}. Its ${LU.min}-minute lesson explains the rules first.</p>
-        <div class="hero-actions"><button class="btn btn-primary btn-lg" data-act="lesson" data-u="${ns.u}">Read lesson ${ns.u} first ${I.arrow}</button><button class="btn" data-act="start">Start practice</button><span class="muted small">practice: about ${mins} min</span></div>` :
-        `<div class="hero-actions"><button class="btn btn-primary btn-lg" data-act="start">Start practice ${I.arrow}</button><span class="muted small">about ${mins} min</span></div>`}`;
-    } else {
-      const fresh = E.newCards(cx).length;
-      hero = `<h1>All caught up</h1><p class="muted">Nothing is due right now. Cards come back on their own schedule, so come back tomorrow. Or keep going:</p>
-        <div class="hero-actions">
-          ${fresh ? `<button class="btn btn-primary" data-act="more-new">Learn ${Math.min(5, fresh)} more new cards</button>` : ""}
-          <button class="btn" data-act="extra">Extra practice</button>
-          <button class="btn" data-act="nav" data-v="write">${I.write} Write with Claude</button>
-        </div>`;
-    }
+    const ch = U && C.CHAPTERS[U.u], batch = U ? chapterPlan(U.u) : [];
+    const hero = U ?
+      `<div class="eyebrow">${CL.id} · ${esc(CL.story)} · Chapter ${U.u}</div>
+        <h1>${esc(ch.title)}</h1><p class="muted">${esc(ch.scene)}</p>
+        <p><b>Your goal:</b> ${esc(ch.mission)}</p>
+        <p class="muted small">${!S.prof.read[U.u] ? `Start with ${esc(U.de)}: ${esc(U.en)}.` :
+          batch.length ? `${E.unitNew(cx, U.u).length} new cards left in this chapter. This session stays on Unit ${U.u}.` :
+          "You've hit today's new-card goal. Carry on tomorrow, or choose an extra round."}</p>
+        <div class="hero-actions">${chapterAction(U, !S.prof.read[U.u] || !!batch.length, batch)}
+          ${S.prof.read[U.u] ? `<button class="link" data-act="lesson" data-u="${U.u}">Revisit the lesson</button>` : ""}
+        </div>` :
+      `<h1>End of the story</h1><p class="muted">There’s no next chapter. Keep your German fresh with review, or revisit any chapter on the path.</p>
+        <div class="hero-actions"><button class="btn btn-primary" data-act="nav" data-v="path">Explore the path ${I.arrow}</button></div>`;
     const fs = FileSave.state;
     const fileBanner = fs !== "ask" && fs !== "missing" ? "" :
       `<section class="sheet next-step"><div class="ns-text"><h3>${fs === "ask" ? "Reconnect your save file" : "Your save file has moved"}</h3><p class="muted small">${fs === "ask" ?
         `The app needs your permission again to keep <b>${esc(FileSave.handle.name)}</b> up to date. Your progress is safe in the app meanwhile.` :
         `Couldn't find <b>${esc(FileSave.handle ? FileSave.handle.name : "your save file")}</b>. Choose where to save from now on.`}</p></div>
         <button class="btn btn-accent" data-act="${fs === "ask" ? "file-reconnect" : "file-choose"}">${fs === "ask" ? "Reconnect" : "Choose a save file"}</button></section>`;
-    const nsHtml = !ns || lessonFirst ? "" : ns.kind === "read" ?
-      `<section class="sheet next-step"><div class="ns-text"><h3>Read the Unit ${ns.u} lesson first</h3><p class="muted small">${esc(NU.de)}: ${esc(NU.en)}. About ${NU.min} minutes. Every exercise links back to it.</p></div><button class="btn btn-accent" data-act="lesson" data-u="${ns.u}">Read lesson ${ns.u}</button></section>` :
-      `<section class="sheet next-step"><div class="ns-text"><h3>${newLevel ? `${levelOf(ns.u - 1).id} is behind you. ${levelOf(ns.u).id} starts with` : "Ready for"} Unit ${ns.u}: ${esc(NU.de)}</h3><p class="muted small">You've met every card in the units you started. Next: ${esc(NU.en)}.</p></div><button class="btn" data-act="lesson" data-u="${ns.u}">Read lesson</button><button class="btn btn-accent" data-act="unit-start" data-u="${ns.u}">Start Unit ${ns.u}</button></section>`;
+    const review = `<section class="sheet next-step review-strip">
+      <div class="ns-text"><h3>Spaced review</h3><p class="muted small">${n ?
+        [k.review && `${k.review} due`, k.fresh && `${k.fresh} personal new`, k.weak && `${k.weak} weak-spot drills`].filter(Boolean).join(" · ") :
+        "Nothing is due right now. Cards come back when they're ready for review."}</p></div>
+      ${n ? `<button class="btn" data-act="start">Review ${n} ${n === 1 ? "item" : "items"}</button>` : `<button class="btn" data-act="extra">Extra practice</button>`}
+    </section>`;
     // the article trainer: a strip that says how many nouns are in the deck and how many keep slipping
     const aScope = artScope(), aDeck = E.articleDeck(cx, aScope).length, aWeak = E.articleDeck(cx, "weak").length;
     const artHtml = !aDeck ? "" : `<section class="sheet next-step art-strip"><div class="ns-text"><h3><span class="g-der">der</span>, <span class="g-die">die</span> or <span class="g-das">das</span>?</h3>
       <p class="muted small">Artikeltrainer: flash cards with just the noun, and the rule behind each article. ${aDeck} noun${aDeck === 1 ? "" : "s"} in your deck${aWeak ? `, ${aWeak} that keep${aWeak === 1 ? "s" : ""} slipping` : ""}.</p></div>
       ${aWeak >= 3 ? `<button class="btn" data-act="art-start" data-scope="weak">Fix my ${aWeak}</button>` : ""}<button class="btn" data-act="art-start">Train ${Math.min(artSize(), aDeck)} articles</button></section>`;
-    const how = S.prof.stats.sessions ? "" : `<section class="how">
-      <div class="sheet how-step"><span class="hn">1</span><h3>Learn the rule</h3><p>Each unit opens with a short lesson. You see why before you drill.</p></div>
-      <div class="sheet how-step"><span class="hn">2</span><h3>Practise with reasons</h3><p>Every answer is explained, with the rule, a table and a link to the lesson. Claude can explain further.</p></div>
-      <div class="sheet how-step"><span class="hn">3</span><h3>Your gaps get drilled</h3><p>Spaced repetition brings each card back just before you'd forget it. Grammar points you miss become weak spots with their own drills.</p></div>
-    </section>`;
     const weakHtml = weak.length ? `<div class="weak-list">${weak.slice(0, 4).map((w) => `<div class="weak-item">
         <span class="wl">${esc(w.label)}</span>
         <span class="wm"><span class="bar red"><i style="width:${Math.round(w.acc * 100)}%"></i></span>${Math.round(w.acc * 100)}% of the last ${Math.min(10, w.h.length)}</span>
@@ -654,10 +704,10 @@
     const mist = S.prof.mistakes.slice(0, 6);
     const mistHtml = mist.length ? `<div class="mist-list">${mist.map((m) => mistRow(m, false)).join("")}</div>` :
       `<div class="empty">Your mistakes collect here with their corrections, like a Fehlerheft (mistakes notebook).</div>`;
-    const CL = curLevel(), cls = levelStats(CL);
-    const units = unitsOf(CL).map((U) => {
-      const us = unitStats(U.u), on = started().has(U.u);
-      return `<button class="unit-mini ${on ? "" : "locked"}" data-act="lesson" data-u="${U.u}"><span class="un">${String(U.u).padStart(2, "0")}</span><span class="ut">${esc(U.de)}<small>${esc(U.en)}</small></span><span class="bar green"><i style="width:${Math.round(us.mastery * 100)}%"></i></span></button>`;
+    const cls = levelStats(CL), opened = started();
+    const units = unitsOf(CL).map((item) => {
+      const us = unitStats(item.u), current = item === U;
+      return `<button class="unit-mini ${current ? "current" : opened.has(item.u) ? "" : "upcoming"}" ${current ? 'aria-current="step"' : ""} data-act="lesson" data-u="${item.u}"><span class="un">${String(item.u).padStart(2, "0")}</span><span class="ut">${esc(C.CHAPTERS[item.u].title)}<small>${esc(item.de)}</small></span><span class="bar green"><i style="width:${Math.round(us.mastery * 100)}%"></i></span></button>`;
     }).join("");
     return `<div class="home">
       <section class="hero">
@@ -671,8 +721,7 @@
         </div>
       </section>
       ${fileBanner}
-      ${nsHtml}
-      ${how}
+      ${review}
       ${artHtml}
       <div class="cols">
         <div class="stack">
@@ -691,19 +740,22 @@
 
   // ---------- path & lessons ----------
   function viewPath() {
-    const st = started(), CL = curLevel();
+    const cx = ctx(), current = E.courseUnit(cx), CL = curLevel(current);
     if (!UI.openLv) UI.openLv = new Set([CL.id]);
     const unitRow = (U) => {
-      const us = unitStats(U.u), on = st.has(U.u);
+      const us = unitStats(U.u), on = cx.started.has(U.u), here = U === current, left = E.unitNew(cx, U.u).length;
+      const ch = C.CHAPTERS[U.u];
       const pct = Math.round(us.mastery * 100);
       const status = !on ? "Not started" : pct >= 90 ? "Mastered" : `${us.seen} of ${us.total} cards met`;
-      return `<article class="sheet unit ${on ? "started" : ""}">
+      return `<article class="sheet unit ${on ? "started" : ""} ${here ? "current" : ""}" ${here ? 'aria-current="step"' : ""}>
         <div class="unit-n">${String(U.u).padStart(2, "0")}</div>
-        <div><h3>${esc(U.de)}<small>${esc(U.en)}</small></h3>
-          <div class="unit-meta"><span class="bar green"><i style="width:${pct}%"></i></span><span>${status}</span><span>${us.words} words · ${us.skills} grammar skills</span>${S.prof.read[U.u] ? `<span>${I.check} lesson read</span>` : ""}</div></div>
+        <div>${here ? `<div class="eyebrow">Current chapter</div>` : ""}
+          <h3>${esc(ch.title)}<small lang="de">${esc(U.de)}</small></h3>
+          <p class="muted small">${esc(ch.mission)}</p>
+          <div class="unit-meta"><span class="bar green"><i style="width:${pct}%"></i></span><span>${status}</span><span>${us.words} words · ${us.skills} grammar skills</span></div></div>
         <div class="unit-actions">
-          <button class="btn ${on ? "" : "btn-accent"}" data-act="lesson" data-u="${U.u}">Read lesson · ${U.min} min</button>
-          ${on ? `<button class="btn" data-act="extra" data-u="${U.u}">Practise</button>` : `<button class="btn" data-act="unit-start" data-u="${U.u}">Start unit</button>`}
+          <button class="btn ${here || left ? "btn-accent" : ""}" data-act="lesson" data-u="${U.u}">${here ? "Continue chapter" : left && !on ? "Open chapter" : "Read lesson"}</button>
+          ${!left && us.seen ? `<button class="btn" data-act="extra" data-u="${U.u}">Practise</button>` : ""}
           ${us.seen < us.total ? `<button class="btn btn-ghost btn-sm" data-act="unit-known" data-u="${U.u}">I know this</button>` : ""}
         </div>
       </article>`;
@@ -715,8 +767,9 @@
         <header class="sheet level-h">
           <div class="lv-badge" aria-hidden="true">${L.id}</div>
           <div class="lv-text">
-            <div class="eyebrow">Section ${i + 1} · ${esc(L.de)}${L === CL && LEVELS.length > 1 ? " · you are here" : ""}</div>
-            <h2>${L.id}<small>${esc(L.en)}</small></h2>
+            <div class="eyebrow">Part ${i + 1} · ${esc(L.de)}${current && L === CL && LEVELS.length > 1 ? " · you are here" : ""}</div>
+            <h2>${esc(L.story)}<small>${L.id} · ${esc(L.en)}</small></h2>
+            <p class="muted small">${esc(L.arc)}</p>
             <p class="muted small"><b>Goal:</b> ${esc(L.can)}</p>
             <div class="unit-meta"><span class="bar green"><i style="width:${pct}%"></i></span><span>${ls.done ? "Every card met" : `${ls.seen} of ${ls.total} cards met`}</span><span>${ls.on} of ${ls.units} unit${ls.units === 1 ? "" : "s"} started</span><span>${ls.words} words</span></div>
           </div>
@@ -732,32 +785,38 @@
     const jump = LEVELS.length < 2 ? "" : `<nav class="lv-jump" aria-label="Jump to a section">${LEVELS.map((L) => `<button class="lv-pill ${L === CL ? "cur" : ""}" data-act="level-jump" data-l="${L.id}">${L.id}</button>`).join("")}</nav>`;
     return `<div class="stack">
       <div class="section-h"><div><div class="eyebrow">Lernpfad · ${LEVELS[0].id}${LEVELS.length > 1 ? " → " + LEVELS[LEVELS.length - 1].id : ""}</div><h1 style="font-size:var(--t-2xl)">Your path</h1></div>${jump}</div>
-      <p class="muted prose">The course runs in sections, one per level, and each section is a row of units. Every unit starts with a short lesson that explains the grammar. Start a unit and its new cards join your daily practice, a few at a time. Already know a unit or a whole level? Mark it as known and its cards come back once for a quick check instead.</p>
+      <p class="muted prose">Follow Alex from the first hello to running a repair café. Each chapter builds toward one thing you can say or do in German. Learn the rule, practise in that chapter, then try the scene aloud. You can jump to any chapter or mark familiar material as known.</p>
       <div class="levels">${secs}</div></div>`;
   }
   function viewLesson() {
-    const U = C.UNITS.find((x) => x.u === UI.lessonU) || C.UNITS[0];
-    const on = started().has(U.u);
+    const U = unitByN(UI.lessonU) || C.UNITS[0];
+    const L = levelOf(U.u), ch = C.CHAPTERS[U.u], cx = ctx();
+    const left = E.unitNew(cx, U.u).length, batch = left ? chapterPlan(U.u) : [];
+    const more = left && !batch.length;
     const toc = U.lesson.map((s) => `<button data-act="toc" data-a="${s.id}">${esc(s.h)}</button>`).join("");
     const secs = U.lesson.map((s) => `<section class="lesson-sec prose" id="sec-${s.id}"><h2>${esc(s.h)}</h2>${s.html}</section>`).join("");
-    const nextU = C.UNITS.find((x) => x.u === U.u + 1);
+    const nextU = unitByN(U.u + 1);
     return `<div class="lesson">
-      <nav class="lesson-toc" aria-label="Sections"><button data-act="nav" data-v="path">← All units</button>${toc}</nav>
+      <nav class="lesson-toc" aria-label="Sections"><button data-act="nav" data-v="path">← All chapters</button>${toc}</nav>
       <article class="sheet lesson-body">
-        <div class="eyebrow">${levelOf(U.u).id} · Unit ${U.u} · ${U.min} min read</div>
-        <h1>${esc(U.de)}</h1>
-        <p class="lede">${esc(U.en)}. Tap any German with a speaker to hear it.</p>
+        <div class="eyebrow">${L.id} · ${esc(L.story)} · Chapter ${U.u} · ${U.min} min read</div>
+        <h1>${esc(ch.title)}</h1>
+        <p class="lede">${esc(ch.scene)} <b>Your goal:</b> ${esc(ch.mission)}</p>
+        <p class="chapter-grammar muted small"><b lang="de">${esc(U.de)}</b> · ${esc(U.en)}</p>
         ${secs}
         <div class="lesson-foot">
           <div class="row">
-            ${on ? `<button class="btn btn-primary" data-act="start">Practise now ${I.arrow}</button><span class="muted small">This unit is part of your daily practice.</span>` :
-              `<button class="btn btn-accent" data-act="unit-start" data-u="${U.u}">Start Unit ${U.u}</button><span class="muted small">Its cards join your daily practice.</span>`}
+            ${left ? `<button class="btn ${more ? "" : "btn-primary"}" data-act="chapter-practice" data-u="${U.u}" ${more ? 'data-more="1"' : ""}>${more ? "Learn extra cards in this chapter" : `Practise this chapter ${I.arrow}`}</button>
+              <span class="muted small">${more ? "You've hit today's new-card goal." : `Only words and grammar from Unit ${U.u}.`}</span>` :
+              (CAT.byUnit[U.u] || []).some((id) => S.cards[id] && S.cards[id].s !== "new" && !S.cards[id].sus) ?
+                `<button class="btn" data-act="extra" data-u="${U.u}">Practise this chapter again</button>` : ""}
           </div>
+          ${chapterTry(U)}
           ${RT.sample ? `<div class="ask-box"><div class="claude-label">${I.sparkle} Ask Claude about this lesson</div>
             <textarea id="askq" rows="2" placeholder="e.g. Why is it 'den Apfel' but 'die Banane'?">${esc(UI.askQ)}</textarea>
             <div class="row"><button class="btn btn-claude" data-act="lesson-ask" data-u="${U.u}">Ask</button><button class="btn btn-ghost btn-sm" data-act="claude-stop" hidden id="ask-stop">Stop</button></div>
             <div class="claude-out" id="askout">${UI.askOut && UI.askOut.u === U.u ? md(UI.askOut.text) : ""}</div></div>` : ""}
-          ${nextU ? `<button class="link" data-act="lesson" data-u="${nextU.u}">${levelOf(nextU.u) !== levelOf(U.u) ? `${levelOf(nextU.u).id} starts here` : "Next lesson"}: Unit ${nextU.u} · ${esc(nextU.de)} →</button>` : ""}
+          ${nextU ? `<button class="link" data-act="lesson" data-u="${nextU.u}">${left ? "Preview" : "Next"} chapter: ${esc(C.CHAPTERS[nextU.u].title)} →</button>` : ""}
         </div>
       </article></div>`;
   }
@@ -766,15 +825,16 @@
   function startSession(mode, opts = {}) {
     const t = Date.now(), cx = ctx();
     let items = [];
-    if (mode === "daily") items = E.buildDaily(cx, S.prof.settings, newToday(), t).items;
+    if (mode === "review") items = reviewPlan().items;
+    else if (mode === "chapter") items = chapterPlan(opts.unit, opts.more);
     else if (mode === "extra") items = E.buildExtra(cx, opts.unit == null ? null : opts.unit, 12);
     else if (mode === "drill") items = E.buildDrill(opts.concept, 10);
-    else if (mode === "new") items = E.newCards(cx).slice(0, 5).map((id) => ({ k: "card", id, isNew: true }));
     else if (mode === "art") items = E.buildArticles(cx, opts.scope, opts.size, t);
     if (!items.length) {
-      toast(mode === "art" ? "There are no nouns in this deck yet. Pick another deck." : mode === "extra" ? "Nothing to practise here yet. Start the unit: its cards join your daily practice first." : "Nothing to practise right now.");
+      toast(mode === "art" ? "There are no nouns in this deck yet. Pick another deck." : mode === "extra" ? "No active cards to practise yet. Start a chapter to meet some new cards." : "Nothing to practise right now.");
       return;
     }
+    if (mode === "chapter") selectChapter(opts.unit, true);
     clearTimeout(RT.autoT);
     UI.session = { mode, concept: opts.concept || null, unit: opts.unit == null ? null : opts.unit, scope: opts.scope || null, items, base: items.length, pos: 0, xp: 0, combo: 0, maxCombo: 0,
       answered: 0, correct: 0, wrong: 0, almost: 0, requeues: 0, introduced: [], results: [], started: t };
@@ -1062,6 +1122,7 @@
   }
   function viewSession() {
     const s = UI.session, ex = s.ex, it = s.items[s.pos];
+    const ch = s.mode === "chapter" ? C.CHAPTERS[s.unit] : null;
     const st = it.k === "card" ? S.cards[it.id] : null;
     const isArt = it.k === "art", artE = isArt ? CAT.cards.get(it.id).e : null;
     const chip = isArt ? (it.again ? `<span class="chip chip-learning">Once more</span>` : "") : it.k === "concept" ? `<span class="chip chip-weak">${it.drill ? "Drill" : "Weak spot"}</span>` :
@@ -1117,6 +1178,7 @@
       </div>
       <article class="sheet ex-sheet ${isArt ? "flash" : ""}">
         <div class="ex-main">
+          ${ch ? `<p class="chapter-session muted small">Chapter ${s.unit} · ${esc(ch.title)}</p>` : ""}
           <div class="ex-eyebrow"><span class="eyebrow">${esc(ex.tag || "")}</span>${chip}</div>
           <h2 class="ex-title">${esc(ex.title)}</h2>
           ${body}
@@ -1133,10 +1195,13 @@
     const note = NOTE(acc);
     if (s.mode === "art") return summaryArt(s, acc, note);
     const conceptLabel = s.concept && C.CONCEPTS[s.concept] ? C.CONCEPTS[s.concept].label : "";
-    const title = s.mode === "drill" ? (s.drillWon ? "Weak spot beaten" : "Not beaten yet") : "Session done";
+    const U = s.mode === "chapter" ? unitByN(s.unit) : null, cx = ctx();
+    const left = U ? E.unitNew(cx, U.u).length : 0, next = U ? E.courseUnit(cx) : null;
+    const title = s.mode === "drill" ? (s.drillWon ? "Weak spot beaten" : "Not beaten yet") :
+      U ? (left ? "Chapter practice saved" : "Chapter practice complete") : "Session done";
     const sub = s.mode === "drill" ? (s.drillWon ? `${esc(conceptLabel)}: ${s.correct} of ${s.answered}. +30 XP bonus.` : `${esc(conceptLabel)}: ${s.correct} of ${s.answered}. You need 8 of 10. Read the explanations below, then try again.`) :
       `${s.introduced.length ? `${s.introduced.length} new card${s.introduced.length === 1 ? "" : "s"} met. ` : ""}Your answers are saved, and each card is scheduled for its next review.`;
-    const plan = E.buildDaily(ctx(), S.prof.settings, newToday(), Date.now());
+    const plan = reviewPlan(), batch = U && left ? chapterPlan(U.u) : [];
     // one row per card: the latest wrong answer, and how often it was missed
     const mist = [], byKey = new Map();
     for (const r of s.results) {
@@ -1150,6 +1215,7 @@
     return `<div class="summary">
       <section class="sheet sum-head">
         ${s.answered ? `<span class="hand" title="German school grades run from 1 (best) to 6">Note ${note[0]} · ${note[1]}</span>` : ""}
+        ${U ? `<div class="eyebrow">Chapter ${U.u} · ${esc(C.CHAPTERS[U.u].title)}</div>` : ""}
         <h1>${title}</h1><p class="muted">${sub}</p>
         <div class="tiles4">
           <div class="kpi"><b>${s.answered}</b><span>answers</span></div>
@@ -1158,11 +1224,14 @@
           <div class="kpi"><b>${s.maxCombo}</b><span>best run</span></div>
         </div>
         ${s.newBadges && s.newBadges.length ? `<div><div class="eyebrow" style="margin:8px 0">New badge${s.newBadges.length > 1 ? "s" : ""}</div><div class="badges">${s.newBadges.map((b) => stamp(b)).join("")}</div></div>` : ""}
+        ${U ? (left ? `<p class="muted small">${left} new card${left === 1 ? "" : "s"} left in this chapter.${batch.length ? "" : " Come back tomorrow for the next round."}</p>` :
+          `${chapterTry(U)}${next ? `<p class="muted small"><b>Next:</b> Chapter ${next.u} · ${esc(C.CHAPTERS[next.u].title)}</p>` : `<p class="muted small">You've reached the end of the story. You can keep reviewing or revisit a chapter on the path.</p>`}`) : ""}
         <div class="row" style="margin-top:6px">
-          <button class="btn btn-primary" data-act="nav" data-v="home">Back to today</button>
-          ${plan.items.length ? `<button class="btn" data-act="start">Keep going (${plan.items.length})</button>` : ""}
+          ${U && left && batch.length ? chapterAction(U, true, batch) : U && !left && next ? chapterAction(next, true) : ""}
+          <button class="btn ${U && (left ? batch.length : next) ? "" : "btn-primary"}" data-act="nav" data-v="home">Back to today</button>
+          ${plan.items.length ? `<button class="btn" data-act="start">Spaced review (${plan.items.length})</button>` : ""}
           ${s.mode === "drill" && !s.drillWon ? `<button class="btn" data-act="drill" data-c="${esc(s.concept)}">Try the drill again</button>` : ""}
-          ${s.mode !== "drill" && weak[0] ? `<button class="btn" data-act="drill" data-c="${esc(weak[0].id)}">Drill: ${esc(weak[0].label)}</button>` : ""}
+          ${!U && s.mode !== "drill" && weak[0] ? `<button class="btn" data-act="drill" data-c="${esc(weak[0].id)}">Drill: ${esc(weak[0].label)}</button>` : ""}
         </div>
       </section>
       ${mist.length ? `<section class="sheet pad"><div class="card-h"><h2>Look at these again</h2><span class="muted small">They'll come back soon</span></div><div class="mist-list">${mist.map((m) => mistRow(m, true)).join("")}</div></section>` : ""}
@@ -1302,7 +1371,7 @@
       .map(([v, l]) => `<option value="${v}" ${UI.fs === v ? "selected" : ""}>${l}</option>`).join("");
     return `<div class="stack">
       <div class="section-h"><div><div class="eyebrow">Karten</div><h1 style="font-size:var(--t-2xl)">Your cards</h1></div><button class="btn btn-accent" data-act="add-card">${I.plus} Add a card</button></div>
-      <p class="muted prose">Every word and grammar skill is a card with its own review schedule, as in Anki. Open a card to see its explanation, pause it, or reset it. Your own cards go straight into your daily practice.</p>
+      <p class="muted prose">Every word and grammar skill is a card with its own review schedule, as in Anki. Open a card to see its explanation, pause it, or reset it. Your own cards go into the spaced review queue.</p>
       <div class="status-sum" id="scount">${statusCounts()}</div>
       <section class="sheet">
         <div class="toolbar pad" style="margin:0;padding-bottom:12px">
@@ -1335,10 +1404,10 @@
     if (!UI.write) newTask();
     const w = UI.write;
     const words = w.words.map((x) => `<span class="chip"><span class="${x.t === "n" ? "g-" + (x.pl ? "pl" : x.art) : ""}">${esc(x.de)}</span></span>`).join("");
-    const journal = S.prof.writing.length ? `<div class="journal">${S.prof.writing.slice(0, 6).map((j) => `<div class="journal-item"><div class="row"><b>${new Date(j.t).toLocaleDateString("de-DE")}</b><span class="chip ${j.n ? "chip-weak" : "chip-young"}">${j.n ? j.n + " fix" + (j.n === 1 ? "" : "es") : "no mistakes"}</span></div><p>${esc(j.corrected.slice(0, 160))}${j.corrected.length > 160 ? "…" : ""}</p></div>`).join("")}</div>` :
-      `<div class="empty">Your checked texts are kept here.</div>`;
+    const journal = S.prof.writing.length ? `<div class="journal">${S.prof.writing.slice(0, 6).map((j) => `<div class="journal-item"><div class="row"><b>${new Date(j.t).toLocaleDateString("de-DE")}</b><span class="chip ${j.n ? "chip-weak" : "chip-young"}">${j.n == null ? "saved" : j.local ? `${j.n} suggestion${j.n === 1 ? "" : "s"}` : j.n ? j.n + " fix" + (j.n === 1 ? "" : "es") : "no mistakes"}</span></div><p>${esc(j.corrected.slice(0, 160))}${j.corrected.length > 160 ? "…" : ""}</p></div>`).join("")}</div>` :
+      `<div class="empty">Your saved texts are kept here.</div>`;
     return `<div class="stack">
-      <div class="section-h"><div><div class="eyebrow">Schreibwerkstatt</div><h1 style="font-size:var(--t-2xl)">Write with Claude</h1></div></div>
+      <div class="section-h"><div><div class="eyebrow">Schreibwerkstatt</div><h1 style="font-size:var(--t-2xl)">Writing workshop</h1></div></div>
       <div class="write">
         <div class="stack">
           <section class="sheet task">
@@ -1350,16 +1419,19 @@
             ${umlKeys()}
             <div class="row">
               ${RT.sample ? `<button class="btn btn-accent" data-act="write-check">${I.sparkle} Check my German</button><button class="btn btn-ghost btn-sm" data-act="claude-stop" id="w-stop" hidden>Stop</button>` :
-                `<button class="btn btn-accent" data-act="write-copy">${I.sparkle} Copy for Claude</button>`}
+                LocalTools.proofreader ? `<button class="btn btn-accent" data-act="write-check" ${UI.wres && UI.wres.thinking ? "disabled" : ""}>Check offline</button>` :
+                  `<button class="btn btn-accent" data-act="write-save">Save to journal</button>`}
               <button class="btn" data-act="write-new">New task</button>
             </div>
-            ${RT.sample ? "" : `<p class="muted small">${IN_CLAUDE ? "Claude isn't available in this view right now." : `Feedback from Claude isn't built into this offline app. You can also write in <a href="${CLAUDE_URL}" target="_blank" rel="noopener">the Claude version of Deutschheft</a>, where it is.`}
-              <b>Copy for Claude</b> copies your text with the task and the teacher's instructions. Paste it into a chat at <a href="https://claude.ai/new" target="_blank" rel="noopener">claude.ai</a> to get it corrected and explained.</p>`}
+            ${!RT.sample && !LocalTools.proofreader ? `<p class="muted small">${DESKTOP ? "The offline proofreader isn't available. You can still practise and save your text." : "Automatic feedback isn't available here. You can still practise and save your text."}</p>` : ""}
           </section>
           <section class="sheet pad wres" id="wres" ${UI.wres ? "" : "hidden"}>${UI.wres ? writeResultHtml(UI.wres) : ""}</section>
         </div>
         <aside class="stack">
-          <section class="sheet pad"><div class="card-h"><h2>How it works</h2></div><p class="small muted">Claude corrects only real mistakes and explains each one in plain English. ${RT.sample ? "Each mistake is tagged with a grammar point, and those feed your weak spots, so your writing decides what you drill next." : "In the Claude version each mistake also feeds your weak spots, so your writing decides what you drill next."}</p></section>
+          <section class="sheet pad"><div class="card-h"><h2>How it works</h2></div><p class="small muted">${RT.sample ?
+            "Claude explains corrections and tags grammar points for later drills." : LocalTools.proofreader ?
+              "LanguageTool checks German spelling and grammar on this computer. Treat its suggestions as hints; it doesn't grade your writing." :
+              "Write a few sentences, then read them aloud and compare them with the examples in the chapter."}</p></section>
           <section class="sheet pad"><div class="card-h"><h2>Journal</h2></div>${journal}</section>
         </aside>
       </div></div>`;
@@ -1381,6 +1453,7 @@
     return out.join(" ");
   }
   function writeResultHtml(r) {
+    if (r.thinking && r.local) return `<p class="thinking">Checking German on this computer…</p>`;
     if (r.thinking) return `<div class="claude-label">${I.sparkle} Claude</div><p class="thinking">Claude is reading your text…</p>`;
     if (r.error) return `<p class="form-err">${esc(r.error)}</p>`;
     const verdict = { perfect: "Sehr gut!", good: "Gut!", needs_work: "Weiter üben!" }[r.verdict] || "Gut!";
@@ -1388,16 +1461,41 @@
       const k = C.CONCEPTS[m.concept];
       return `<div class="wm-item"><div class="wx"><s>${esc(m.wrong)}</s> → <b>${esc(m.right)}</b></div><div class="small">${esc(m.explanation)}</div>${k ? `<div class="row"><span class="chip">${esc(k.label)}</span><button class="link" data-act="drill" data-c="${esc(m.concept)}">Drill this</button></div>` : ""}</div>`;
     }).join("");
-    return `<span class="verdict-pill">${verdict}</span>
+    return `${r.local ? `<div class="eyebrow">Offline feedback · LanguageTool</div>` : `<span class="verdict-pill">${verdict}</span>`}
       ${r.praise ? `<p>${esc(r.praise)}</p>` : ""}
-      <div><div class="eyebrow" style="margin-bottom:6px">Corrected</div><div class="corrected">${wordDiff(r.original, r.corrected)}</div></div>
-      ${ms ? `<div class="wm-list">${ms}</div>` : `<p class="muted">No mistakes found.</p>`}
+      <div><div class="eyebrow" style="margin-bottom:6px">${r.local ? "Suggested revision" : "Corrected"}</div><div class="corrected">${wordDiff(r.original, r.corrected)}</div></div>
+      ${ms ? `<div class="wm-list">${ms}</div>` : `<p class="muted">${r.local ? "No suggestions from the local checker." : "No mistakes found."}</p>`}
       ${r.tip ? `<div class="tip"><span class="tip-k">Next</span><div>${esc(r.tip)}</div></div>` : ""}
       <p class="muted small">+${r.xp} XP</p>`;
+  }
+  function saveWriting(task, text, corrected, n, xp, local) {
+    const t = Date.now();
+    S.prof.xp += xp; dayRec().xp += xp; S.prof.stats.writes++;
+    S.prof.writing.unshift({ t, task: task.task, text, corrected, n, local });
+    checkBadges();
+    Store.touch("profile");
+  }
+  async function checkLocalWriting(task, text) {
+    UI.wres = { local: true, thinking: true };
+    render();
+    try {
+      const response = await LocalTools.post("proofread", { text });
+      const result = E.proofreadingResult(text, await response.json());
+      if (UI.write !== task) return;
+      saveWriting(task, text, result.corrected, result.mistakes.length, 20, true);
+      UI.wres = { local: true, original: text, xp: 20, ...result };
+    } catch (e) {
+      if (UI.write !== task) return;
+      UI.wres = { error: "The offline checker couldn't finish. Your text is still here; try again." };
+    }
+    if (UI.view === "write") render();
   }
   async function checkWriting() {
     const text = (($("#wtext") || {}).value || "").trim();
     if (text.length < 6) { toast("Write a sentence or two first."); return; }
+    if (UI.wres && UI.wres.thinking) return;
+    if (text.length > 3000) { toast("Please keep each text under 3,000 characters."); return; }
+    if (!RT.sample && LocalTools.proofreader) { await checkLocalWriting(UI.write, text); return; }
     if (!RT.sample) return;
     UI.write.text = text;
     const concepts = Object.entries(C.CONCEPTS).filter(([id]) => !id.startsWith("gr:")).map(([id, k]) => `${id}: ${k.label}`).join("\n");
@@ -1432,10 +1530,7 @@ ${concepts}`;
       const t = Date.now();
       for (const m of mistakes) if (C.CONCEPTS[m.concept]) E.recordConcept(S.prof, m.concept, false, t);
       const xp = 20 + (mistakes.length ? 0 : 10);
-      S.prof.xp += xp; dayRec().xp += xp; S.prof.stats.writes++;
-      S.prof.writing.unshift({ t, task: UI.write.task, text, corrected: out.corrected, n: mistakes.length });
-      checkBadges();
-      Store.touch("profile");
+      saveWriting(UI.write, text, out.corrected, mistakes.length, xp, false);
       UI.wres = { original: text, corrected: out.corrected, verdict: out.verdict, mistakes, praise: out.praise ? String(out.praise) : "", tip: out.tip ? String(out.tip) : "", xp };
     } catch (e) {
       UI.wres = { error: sampleErr(e) };
@@ -1443,24 +1538,6 @@ ${concepts}`;
     if (UI.view === "write") render();
   }
 
-  // The same check as "Check my German", phrased for pasting into a normal Claude chat.
-  function writingPromptForChat(text) {
-    return `You are a patient, precise German teacher. I'm an English speaker learning German at level ${levelOf(UI.write.u || 1).id}.
-
-My task: ${UI.write.task}
-
-My text:
-"""
-${text}
-"""
-
-Please check it. Fix only real errors (grammar, spelling, capital letters, noun gender, case, word order, wrong word). Keep my meaning and my simple style; don't rewrite it to sound more elegant.
-
-Reply with:
-1. My text, corrected.
-2. Each mistake as "wrong → right", with one or two plain-English sentences explaining the rule.
-3. One thing I did well, and one concrete tip for next time.`;
-  }
   function copyText(text, done, drawer) {
     const fallback = () => { UI.drawer = drawer; renderDrawer(); };
     try { navigator.clipboard.writeText(text).then(() => toast(done), fallback); } catch (e) { fallback(); }
@@ -1569,14 +1646,16 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
       return `<div class="fc-col" title="${i ? WD[d.getDay()] : "Heute"}: ${c} card${c === 1 ? "" : "s"} due"><span class="fc-n">${c}</span><div class="fc-bar ${c ? "" : "zero"}" style="height:${Math.round((c / max) * 82)}%"></div><span class="fc-d">${i ? WD2[d.getDay()] : "heute"}</span></div>`;
     }).join("")}</div>`;
   }
-  const VOICE_SAMPLE = "Guten Morgen! Ich heiße Anna und ich wohne in Berlin. Wie geht es dir?";
+  const VOICE_SAMPLE = "Servus! Ich heiße Anna und ich wohne in München. Wie geht es dir?";
   function voiceFields(set) {
-    if (!Speech.ok) return "";
+    if (!Speech.ok && !LocalTools.voice) return "";
     const vs = Speech.voices, cur = Speech.voice, best = Speech.best();
-    const lbl = (v) => `${esc(v.name.replace(/\s*\((Deutsch|German)[^)]*\)\s*$/i, ""))}${/^de[-_](AT|CH)/i.test(v.lang) ? (/AT/i.test(v.lang) ? " · Österreich" : " · Schweiz") : ""}${v === best ? " ★ most natural" : ""}`;
-    const sel = vs.length ? `<select id="set-voice" data-set="voiceName" style="flex:1;min-width:0;width:100%"><option value="" ${!set.voiceName || !vs.some((v) => v.name === set.voiceName) ? "selected" : ""}>Automatic${best ? ` (${esc(best.name.replace(/\s*\((Deutsch|German)[^)]*\)\s*$/i, ""))})` : ""}</option>${vs.map((v) => `<option value="${esc(v.name)}" ${set.voiceName === v.name ? "selected" : ""}>${lbl(v)}</option>`).join("")}</select>`
+    const lbl = (v) => `${esc(v.name.replace(/\s*\((Deutsch|German)[^)]*\)\s*$/i, ""))}${/^de[-_](AT|CH)/i.test(v.lang) ? (/AT/i.test(v.lang) ? " · Österreich" : " · Schweiz") : ""}`;
+    const auto = LocalTools.voice ? "Thorsten · Offline neural voice" : best ? `Automatic (${lbl(best)})` : "Automatic";
+    const sel = vs.length || LocalTools.voice ? `<select id="set-voice" data-set="voiceName" style="flex:1;min-width:0;width:100%"><option value="" ${!set.voiceName || !vs.some((v) => v.name === set.voiceName) ? "selected" : ""}>${auto}</option>${vs.map((v) => `<option value="${esc(v.name)}" ${set.voiceName === v.name ? "selected" : ""}>${lbl(v)}</option>`).join("")}</select>`
       : `<span class="muted small">Looking for German voices on this device…</span>`;
-    const tip = cur && Speech.natural(cur) ? "Voices come from your device, so the list differs between computers and phones."
+    const tip = DESKTOP ? (LocalTools.voice ? "Thorsten runs on this computer with Piper. Text is never sent to an online voice." : "Only German voices installed on this device are used. Install the offline tools to add the Thorsten neural voice.") :
+      cur && Speech.natural(cur) ? "Voices come from your device, so the list differs between computers and phones."
       : `Only basic voices were found on this device. For a much more natural voice: on Mac or iPhone, go to System Settings → Accessibility → Spoken Content → System voice → Manage voices, and download a German <b>Premium</b> or <b>Enhanced</b> voice (Anna, Petra or Markus). On Windows, open this page in Microsoft Edge to get its "Natural" German voices (Katja, Conrad, Amala). In Chrome, pick "Google Deutsch". Then reload the page.`;
     return `<div class="field"><label for="set-voice">German voice</label><div class="row" style="flex-wrap:nowrap">${sel}<button class="btn btn-sm" data-say="${esc(VOICE_SAMPLE)}" type="button"><span class="i-say"></span>Test</button></div><span class="help">${tip}</span></div>
           <div class="field"><label for="set-rate">Speaking speed</label><select id="set-rate" data-set="voiceRate">${[[0.75, "Slow"], [0.85, "A bit slower"], [0.95, "Natural"], [1.05, "Quick"]].map(([v, l]) => `<option value="${v}" ${+set.voiceRate === v ? "selected" : ""}>${l}</option>`).join("")}</select><span class="help">Very slow speech sounds more robotic; "Natural" usually sounds best.</span></div>`;
@@ -1619,7 +1698,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
           ${voiceFields(set)}
           <div class="field"><label for="set-goal">Daily goal</label><select id="set-goal" data-set="goal">${opt("goal", [30, 60, 100, 150], ["30 XP · relaxed", "60 XP · regular", "100 XP · serious", "150 XP · intense"])}</select></div>
           <div class="stack" style="gap:10px">
-            <label class="check"><input type="checkbox" data-set="autoSay" ${set.autoSay ? "checked" : ""}><span>Read German answers aloud${Speech.ok ? (Speech.hasVoice() ? "" : " <span class=\"muted small\">(no German voice found on this device; a default voice is used)</span>") : " <span class=\"muted small\">(not supported in this browser)</span>"}</span></label>
+            <label class="check"><input type="checkbox" data-set="autoSay" ${set.autoSay ? "checked" : ""}><span>Read German answers aloud${Speech.hasVoice() ? "" : " <span class=\"muted small\">(no German voice found)</span>"}</span></label>
             <label class="check"><input type="checkbox" data-set="strictCaps" ${set.strictCaps ? "checked" : ""}><span>Strict capitals: a lowercase noun counts as a slip</span></label>
           </div>
         </div>
@@ -1637,11 +1716,10 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     else if (f.state === "missing") fileRow = `<p>Couldn't find <b>${nm}</b>. It may have been moved or deleted.</p><div class="row"><button class="btn btn-accent btn-sm" data-act="file-choose">Choose a save file…</button><button class="btn btn-sm" data-act="file-open">Open a save file…</button></div>`;
     else fileRow = `<p class="small muted">Keep your progress in a JSON file on your computer, for example in a synced folder. The app updates it after every answer. When it starts, it adds anything new in the file, such as progress saved from another computer.</p>
       <div class="row"><button class="btn btn-accent btn-sm" data-act="file-choose">Choose a save file…</button><button class="btn btn-sm" data-act="file-open">Open an existing save file…</button></div>`;
-    const other = IN_CLAUDE ? "the desktop app" : `<a href="${CLAUDE_URL}" target="_blank" rel="noopener">the Claude version</a>`;
     return `<section class="sheet pad stack"><div class="card-h"><h2>Your data</h2><span class="row small"><span class="sync-dot ${RT.sync === "cloud" || f.state === "on" ? "on" : ""}"></span>${esc(syncTxt)}</span></div>
       ${f.ok ? `<div class="stack" style="gap:8px">${h3("Save file")}${fileRow}</div>` : ""}
       <div class="stack" style="gap:8px">${h3("Backups")}
-        <p class="small muted">A backup file holds everything: card schedules, XP, badges and your own cards. Use one to move your progress to ${other} and back. When you load one, you can combine it with the progress here, so studying in both places loses nothing.</p>
+        <p class="small muted">A backup file holds your card schedules, XP, badges and personal cards. Load one from another device or the hosted version to keep your progress here. You can combine it with progress already on this device.</p>
         <div class="row"><button class="btn btn-sm" data-act="export-file">${IN_CLAUDE ? "Save" : "Download"} backup file</button><button class="btn btn-sm" data-act="import-file">Load backup file…</button><button class="btn btn-sm btn-ghost" data-act="backup-copy">Copy as text</button><button class="btn btn-sm btn-ghost" data-act="restore-open">Paste text</button><input type="file" id="imp" accept=".json,application/json" hidden></div>
       </div>
       <div class="row"><span style="flex:1"></span><button class="btn btn-ghost btn-danger btn-sm" data-act="reset-open">Reset all progress</button></div>
@@ -1728,7 +1806,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     const t = d.vals ? d.vals.t : c.t || "n";
     const ex = c.ex || [];
     return `<div class="drawer-h"><h2>${d.id ? "Edit card" : "Add a card"}</h2>${closeBtn()}</div>
-      <p class="small muted">Add any word you meet. It joins your daily practice right away and is reviewed like every other card.</p>
+      <p class="small muted">Add any word you meet. It joins your spaced review queue and is reviewed like every other card.</p>
       <div class="field"><label for="f-t">Type</label><select id="f-t">${[["n", "Noun"], ["v", "Verb"], ["w", "Other word"], ["p", "Phrase"]].map(([k, l]) => `<option value="${k}" ${t === k ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div class="field"><label for="f-de">German</label><input type="text" id="f-de" lang="de" autocomplete="off" spellcheck="false" value="${v("de")}" placeholder="der Schreibtisch"><span class="help">Nouns need their article: der, die or das.</span></div>
       ${umlKeys()}
@@ -1755,15 +1833,29 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     rebuild();
     Store.touch("profile");
     UI.drawer = null;
-    toast(d.id ? "Card saved." : "Card added. It's in your next session.");
+    toast(d.id ? "Card saved." : "Card added to spaced review.");
     render();
+  }
+
+  function selectChapter(u, read) {
+    const p = S.prof, t = Date.now();
+    if (p.chapter && p.chapter.u === u && p.started[u] && (!read || p.read[u])) return;
+    if (!p.chapter || p.chapter.u !== u) p.chapter = { u, t };
+    if (!p.started[u]) { p.started[u] = t; checkBadges(); }
+    if (read && !p.read[u]) p.read[u] = t;
+    Store.touch("profile");
   }
 
   // ---------- actions ----------
   const ACTIONS = {
     nav: (el) => { UI.view = el.dataset.v; UI.drawer = null; if (UI.view === "write" && !UI.write) newTask(); render(); window.scrollTo(0, 0); },
-    start: () => startSession("daily"),
-    "more-new": () => startSession("new"),
+    start: () => startSession("review"),
+    "chapter-practice": (el) => {
+      const u = +el.dataset.u;
+      if (!unitByN(u)) return;
+      if (!S.prof.read[u] && !(UI.view === "lesson" && UI.lessonU === u)) ACTIONS.lesson(el);
+      else startSession("chapter", { unit: u, more: el.dataset.more === "1" });
+    },
     extra: (el) => startSession("extra", { unit: el.dataset.u ? +el.dataset.u : null }),
     drill: (el) => startSession("drill", { concept: el.dataset.c }),
     lesson: (el) => {
@@ -1771,17 +1863,10 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
       if (UI.view === "session") { UI.drawer = { type: "lesson", u, a }; renderDrawer(); return; }
       UI.view = "lesson"; UI.lessonU = u; UI.lessonA = a; UI.drawer = null;
       if (UI.openLv) UI.openLv.add(levelOf(u).id);
-      if (!S.prof.read[u]) { S.prof.read[u] = Date.now(); Store.touch("profile"); }
       render();
       if (!a) window.scrollTo(0, 0);
     },
     toc: (el) => { const s = document.getElementById("sec-" + el.dataset.a); if (s) s.scrollIntoView({ behavior: "smooth", block: "start" }); },
-    "unit-start": (el) => {
-      const u = +el.dataset.u;
-      if (!S.prof.started[u]) { S.prof.started[u] = Date.now(); checkBadges(); Store.touch("profile"); }
-      toast(`Unit ${u} started. Its new cards come in your daily practice.`);
-      render();
-    },
     "unit-known": (el) => { UI.drawer = { type: "known", u: +el.dataset.u }; renderDrawer(); },
     "level-toggle": (el) => { const id = el.dataset.l; if (UI.openLv.has(id)) UI.openLv.delete(id); else UI.openLv.add(id); render(); },
     "level-jump": (el) => {
@@ -1794,12 +1879,8 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
       const L = LEVELS.find((x) => x.id === el.dataset.l);
       if (!L) return;
       const u = unitsOf(L)[0].u;
-      if (!S.prof.started[u]) { S.prof.started[u] = Date.now(); checkBadges(); Store.touch("profile"); }
+      selectChapter(u, false);
       UI.openLv.add(L.id);
-      // new cards come in unit order, so unfinished earlier units would be served first
-      const st = started(), behind = C.UNITS.some((U) => U.u < u && st.has(U.u) && unitStats(U.u).seen < unitStats(U.u).total);
-      toast(behind ? `${L.id} started. New cards from the earlier units you began come first: mark those as known on the path if you've finished them.` :
-        `${L.id} started with Unit ${u}. Read its lesson first; the new cards come in your daily practice.`);
       ACTIONS.lesson({ dataset: { u: String(u) } });
     },
     "level-known": (el) => { UI.drawer = { type: "known-lv", l: el.dataset.l }; renderDrawer(); },
@@ -1904,13 +1985,14 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     },
     "write-new": () => { if (UI.write) UI.write.text = ""; newTask(); render(); },
     "write-check": () => checkWriting(),
-    "write-copy": () => {
+    "write-save": () => {
       const text = (($("#wtext") || {}).value || "").trim();
       if (text.length < 6) { toast("Write a sentence or two first."); return; }
-      UI.write.text = text;
-      const prompt = writingPromptForChat(text);
-      copyText(prompt, "Copied. Paste it into a chat at claude.ai.",
-        { type: "copy", title: "Paste this into Claude", help: "Copying wasn't allowed here. Select all of the text below, copy it, and paste it into a chat at claude.ai.", text: prompt });
+      if (text.length > 3000) { toast("Please keep each text under 3,000 characters."); return; }
+      const last = S.prof.writing[0];
+      if (!last || last.task !== UI.write.task || last.text !== text) saveWriting(UI.write, text, text, null, 0, true);
+      render();
+      toast("Saved to your journal.");
     },
     "lesson-ask": (el) => askLesson(+el.dataset.u),
     "backup-copy": () => copyText(JSON.stringify(S), "Backup copied. Paste it somewhere safe.", { type: "backup" }),
@@ -2039,6 +2121,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     }
     render();
     initCloud();
+    LocalTools.load();
     if (!IN_CLAUDE) {
       // ask the browser not to evict this app's storage, then reconnect the save file if one was chosen
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* optional */ }

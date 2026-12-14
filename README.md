@@ -2,20 +2,22 @@
 
 A German course from A1 to B1 with spaced-repetition cards, grammar drills that explain every answer, an article trainer and weak-spot tracking.
 
-The path has one section per level, and each section is a row of units:
+The path follows Alex through München, from meeting the neighbours in Haidhausen to helping run a repair café:
 
 | Section | Units | What it covers |
 | --- | --- | --- |
-| **A1** Anfänger | 1–13 | sein and haben, present tense, gender and plural, accusative and dative, modal verbs, questions, the Perfekt |
-| **A2** Grundlagen | 14–22 | two-way prepositions, weil / dass / wenn, dative objects, adjective endings, comparison, reflexive verbs, polite and indirect questions, the future |
-| **B1** Mittelstufe | 23–31 | Präteritum and Plusquamperfekt, relative clauses, genitive, Konjunktiv II, passive, zu + infinitive, obwohl and two-part connectors, da- and wo-compounds |
+| **A1** Arriving in München | 1–13 | Say *Servus*, order at the Viktualienmarkt, find the Ostbahnhof and make plans by the Isar. |
+| **A2** Making München home | 14–22 | Move into a flat near Wiener Platz, talk about a weekend in Regensburg and get to know the neighbourhood. |
+| **B1** Getting involved in München | 23–31 | Tell a story, write a flyer for the Haidhausen repair café, debate opening hours and write to the landlord. |
 
-Every unit opens with a lesson that explains the grammar, then feeds its words and grammar skills into the daily practice. The **Artikel** tab is a flash-card trainer with just the nouns: pick der, die or das, and the card turns over with the rule behind the article. Nouns you miss come back more often.
+**Today** shows the next chapter and what you'll be able to say in the scene. Read the lesson, practise its words and grammar, then try the scene aloud with an optional model answer. Once you've met the chapter's cards, Today points to the next chapter. Explore or switch chapters from **Path** without losing earlier progress.
+
+**Spaced review** is separate from the story. It brings back due cards and weak spots from across the course, and introduces your personal cards. The **Artikel** tab is a flash-card trainer with just the nouns: pick der, die or das, and the card turns over with the rule behind the article. Nouns you miss come back more often.
 
 The same sources run in two places:
 
 - **Claude version**: https://claude.ai/artifact/BFzYLpAtdphhvZ32DZzzzD. Progress is saved to your Claude account. The "Ask Claude" buttons and the writing coach work here.
-- **Desktop app**: works offline and saves everything on this computer. The Claude features aren't available offline.
+- **Desktop app (default)**: no account required. The course and progress stay on this computer. The optional local tools add German neural speech and spelling and grammar suggestions without sending your text anywhere.
 
 ## Desktop app (Linux)
 
@@ -30,15 +32,18 @@ sudo apt remove deutschheft
 Or, without root, from this folder:
 
 ```sh
-./install_app.sh            # builds ./app and adds "Deutschheft" to your app launcher
+./install_app.sh            # builds ./app and adds the "Deutschheft (Local)" launcher
+./install_app.sh --with-tools # also installs the offline voice and writing checker
 ./install_app.sh --uninstall
 ```
 
 Pick one. Both serve the app at the same address, so they share your progress. A home-folder launcher hides the package's launcher entry, so run `./install_app.sh --uninstall` after installing the package.
 
-By default `./install_app.sh` makes the launcher open the **Claude version** in its own window, so it loads your account progress every time. That needs internet and Chrome signed in to claude.ai. Run `./install_app.sh --offline` to have it open the local copy instead, as described below.
+The launcher opens the local app in its own window. `--offline` is still accepted; use `--claude` only if you explicitly want the hosted version. To move existing hosted progress over once, download a backup from **Progress → Your data** there, then load it in the local app. The two versions don't share browser storage.
 
-The offline launcher (`deutschheft.sh`) starts `serve_app.py`, a tiny local server on `127.0.0.1:47613` that quits after a minute idle. It then opens the app in a Chrome app window. The app also keeps an offline copy of itself (service worker), so it still opens if the server isn't running. Keep the port as it is: Chrome stores your progress per address.
+The launcher starts `serve_app.py` on `127.0.0.1:47613`. Keep this address: Chrome stores your progress per address. The service worker keeps an offline copy of the course. With the optional tools installed, the local server stays running so speech and writing feedback remain available while you study.
+
+The optional tools are downloaded once by `--with-tools` (or `python3 local_tools.py`, also provided with the Debian package under `/usr/share/deutschheft/`). They are stored under `${XDG_DATA_HOME:-$HOME/.local/share}/deutschheft`. Piper's **Thorsten** voice is the automatic choice; try it in **Progress → Settings → German voice**. LanguageTool needs Java and provides on-device writing suggestions rather than Claude's conversational feedback. If the tools aren't installed, you can still use installed German system voices and save writing to the local journal.
 
 ### Where your progress lives
 
@@ -54,7 +59,7 @@ The offline launcher (`deutschheft.sh`) starts `serve_app.py`, a tiny local serv
 
 | File | What's in it |
 | --- | --- |
-| `content.js` | Level A1 (units 1–13): vocabulary, gender rules, grammar skills, lessons, sentence banks, writing tasks. Also the list of levels and the registries the other levels add to |
+| `content.js` | Level A1 (units 1–13): vocabulary, gender rules, grammar skills, lessons, sentence banks, writing tasks. Also the story scenes and speaking tasks (`CHAPTERS`) for all levels, and the registries the other levels add to |
 | `content-a2.js`, `content-b1.js` | Levels A2 (units 14–22) and B1 (units 23–31), in the same format |
 | `engine.js` | Conjugation, plurals, numbers and time, answer checking, scheduling, exercise generators, the article trainer's deck and scoring |
 | `app.js` | Interface, storage, sessions, Claude features |

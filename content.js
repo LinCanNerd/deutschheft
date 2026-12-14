@@ -61,12 +61,12 @@
   N(1, "der Name", "-n", "name", "abs", { r: "ex-e", wk: 1, ex: ["Mein Name ist Lena.", "My name is Lena."] });
   N(1, "der Herr", "-en", "Mr / gentleman", "person", { r: "sex", wk: 1, ex: ["Guten Tag, Herr Weber!", "Hello, Mr Weber!"] });
   N(1, "die Frau", "-en", "Mrs / woman / wife", "person", { r: "sex", ex: ["Das ist Frau Schmidt.", "This is Mrs Schmidt."], note: "Also 'woman' and 'wife': meine Frau = my wife." });
-  Vb(1, "sein", "to be", { f: ["bin", "bist", "ist", "sind", "seid", "sind"], imp: ["sei", "seid", "seien"], pp: "gewesen", aux: "s", c: "müde", ex: ["Wir sind in Berlin.", "We are in Berlin."] });
+  Vb(1, "sein", "to be", { f: ["bin", "bist", "ist", "sind", "seid", "sind"], imp: ["sei", "seid", "seien"], pp: "gewesen", aux: "s", c: "müde", ex: ["Wir sind in München.", "We are in Munich."] });
 
   // Unit 2 — Ich & du
   Vb(2, "heißen", "to be called", { pp: "geheißen", np: 1, c: "Müller", ex: ["Ich heiße Lena.", "My name is Lena."] });
   Vb(2, "kommen", "to come", { pp: "gekommen", aux: "s", c: "aus Spanien", ex: ["Ich komme aus Kanada.", "I come from Canada."] });
-  Vb(2, "wohnen", "to live (reside)", { pp: "gewohnt", c: "in Berlin", ex: ["Wir wohnen in Hamburg.", "We live in Hamburg."], note: "wohnen = live somewhere. leben = be alive, live in general." });
+  Vb(2, "wohnen", "to live (reside)", { pp: "gewohnt", c: "in München", ex: ["Wir wohnen in München.", "We live in Munich."], note: "wohnen = live somewhere. leben = be alive, live in general." });
   Vb(2, "lernen", "to learn, to study", { pp: "gelernt", c: "Deutsch", ex: ["Ich lerne jeden Tag Deutsch.", "I study German every day."] });
   Vb(2, "arbeiten", "to work", { pp: "gearbeitet", c: "heute", ex: ["Er arbeitet in München.", "He works in Munich."] });
   Vb(2, "machen", "to do, to make", { pp: "gemacht", c: "Sport", ex: ["Was machst du?", "What are you doing?"] });
@@ -845,10 +845,10 @@
     { u: 2, task: "Introduce yourself in 4–5 sentences: your name, where you come from, where you live, what you do, and something you like doing (gern)." },
     { u: 3, task: "Describe your room. What's in it? Use der/die/das, ein/eine and adjectives like groß, klein, neu, alt." },
     { u: 4, task: "Describe your family: who they are, their names, where they live. Use mein / meine." },
-    { u: 5, task: "You're in a café. Order something to eat and drink, and ask what it costs. Then say what you like and don't like to eat." },
+    { u: 5, task: "You're at a stand at the Viktualienmarkt. Order something to eat and drink, and ask what it costs. Then say what you like and don't like to eat." },
     { u: 6, task: "Describe your Monday. When do you do things? Start some sentences with the time (Um acht Uhr …)." },
     { u: 7, task: "Describe your morning routine with zuerst, dann, danach. Use at least two separable verbs (aufstehen, einkaufen…)." },
-    { u: 8, task: "Explain how you get to work or school and which places are near your home (mit dem…, zum…, im…)." },
+    { u: 8, task: "Imagine you're staying in Haidhausen. Ask how to get to the Ostbahnhof, and write how you would get there (mit dem Bus, mit der Tram, zu Fuß). Then name two places near your flat." },
     { u: 9, task: "What can you do well? What do you want to do this weekend? What do you have to do this week? Use können, wollen, müssen." },
     { u: 10, task: "Write five questions for a new classmate: three W-questions and two yes/no questions." },
     { u: 11, task: "What did you do last weekend? Write 4–5 sentences in the Perfekt." },
@@ -883,7 +883,7 @@
             ["ich", "<mark>bin</mark>", "I am"], ["du", "<mark>bist</mark>", "you are"], ["er / sie / es", "<mark>ist</mark>", "he / she / it is"],
             ["wir", "<mark>sind</mark>", "we are"], ["ihr", "<mark>seid</mark>", "you (all) are"], ["sie / Sie", "<mark>sind</mark>", "they are / you are"],
           ]) +
-          exl([["Ich bin müde.", "I'm tired."], ["Bist du krank?", "Are you ill?"], ["Wir sind in Berlin.", "We're in Berlin."], ["Ihr seid sehr nett.", "You (all) are very nice."]]) +
+          exl([["Ich bin müde.", "I'm tired."], ["Bist du krank?", "Are you ill?"], ["Wir sind in München.", "We're in Munich."], ["Ihr seid sehr nett.", "You (all) are very nice."]]) +
           tip(`<b>ihr seid</b> ends in -d. Don't mix it up with <b>seit</b> (since), which sounds the same.`) },
         { id: "wiegehts", h: "How are you?", html:
           `<p>${say("Wie geht's?")} literally means 'How goes it?'. The usual answer is ${say("Mir geht es gut.")}, literally 'To me it goes well'.</p>` +
@@ -1320,12 +1320,53 @@
   // Units are numbered straight through; a level owns the units from..to. The A2 and B1 units live in their own files.
   const LEVELS = [
     { id: "A1", de: "Anfänger", en: "Beginner", from: 1, to: 13,
+      story: "Arriving in München",
+      arc: "Alex arrives in München and meets a neighbour in Haidhausen. Help Alex order at the Viktualienmarkt, find the Ostbahnhof and make plans by the Isar.",
       can: "Introduce yourself, order food, ask the way, talk about your family and your day, and say what you did yesterday, in short simple sentences." },
     { id: "A2", de: "Grundlagen", en: "Elementary", from: 14, to: 22,
+      story: "Making München home",
+      arc: "Alex moves into a flat in Haidhausen, takes a weekend trip to Regensburg and starts making longer-term plans in München.",
       can: "Describe your home, trips and plans, give reasons with weil and dass, compare things, make polite requests and handle everyday situations." },
     { id: "B1", de: "Mittelstufe", en: "Intermediate", from: 23, to: 31,
+      story: "Getting involved in München",
+      arc: "Alex and the neighbours start a repair café in Haidhausen. You'll tell their stories, debate how things should work and write to the landlord.",
       can: "Tell stories in the past, describe people and things with relative clauses, talk about wishes and what-ifs, argue for an opinion and follow the main points of everyday texts." },
   ];
+
+  // Each scene gives the grammar a job. The model line is optional and revealed after trying the task aloud.
+  const CHAPTERS = Object.fromEntries([
+    [1, "Servus, München!", "Alex arrives in München and meets Lea, a neighbour, at the front door in Haidhausen. Lea says Servus, an informal Bavarian greeting.", "Say hello and tell Lea your name.", "Servus, ich bin Alex. Und du?", "Hi, I'm Alex. And you?"],
+    [2, "Getting to know Lea", "Lea invites Alex inside and asks where Alex comes from and what languages Alex speaks.", "Tell Lea where you're from and say that you speak a little German.", "Ich komme aus England. Ich spreche ein bisschen Deutsch.", "I'm from England. I speak a little German."],
+    [3, "Unpacking", "Lea helps Alex unpack a box in the temporary room.", "Name one table and two chairs, using the article for the singular noun.", "Das ist der Tisch. Das sind zwei Stühle.", "That's the table. Those are two chairs."],
+    [4, "A photo from home", "Alex finds a family photo in the box and shows it to Lea.", "Introduce your sister and brother in the photo.", "Das ist meine Schwester und das ist mein Bruder.", "This is my sister and this is my brother."],
+    [5, "Lunch at the Viktualienmarkt", "Unpacking took all morning, so Alex and Lea grab lunch at a market stand. On the menu is a Brezn, the Bavarian name for a pretzel.", "Order a pretzel and an apple juice.", "Ich nehme eine Brezn und einen Apfelsaft.", "I'll have a pretzel and an apple juice."],
+    [6, "Meet at Marienplatz", "Lea suggests meeting at Marienplatz on Saturday to show Alex around.", "Confirm that you'll be at Marienplatz at ten on Saturday, starting with the day.", "Am Samstag bin ich um zehn Uhr am Marienplatz.", "On Saturday I'll be at Marienplatz at ten o'clock."],
+    [7, "Getting out the door", "Before the tour, Alex tells Lea what a typical morning looks like, from getting up to starting work.", "Say when you get up and when you start, using separable verbs.", "Ich stehe um sieben Uhr auf. Um neun Uhr fange ich an.", "I get up at seven. At nine I start."],
+    [8, "Getting to the Ostbahnhof", "Back in Haidhausen, Alex wants to find the Ostbahnhof and asks a passer-by about the tram.", "Ask how to get to the Ostbahnhof and whether you can go by tram.", "Wie komme ich zum Ostbahnhof? Geht das mit der Tram?", "How do I get to the Ostbahnhof? Can I get there by tram?"],
+    [9, "Plans by the Isar", "Lea suggests an evening by the Isar, but Alex has work to do first.", "Say you can come to the Isar later but you have to work now.", "Ich kann später an die Isar kommen, aber jetzt muss ich arbeiten.", "I can come to the Isar later, but I have to work now."],
+    [10, "A change of plans", "It looks like rain. Alex calls Lea to check whether the outing is still on.", "Ask if Lea is coming today and say you don't have an umbrella.", "Kommst du heute? Ich habe keinen Regenschirm.", "Are you coming today? I don't have an umbrella."],
+    [11, "What happened yesterday?", "The rain cleared in the end. At breakfast, Lea asks what Alex did yesterday.", "Say that you went to Marienplatz and bought a jacket.", "Ich bin zum Marienplatz gefahren und habe eine Jacke gekauft.", "I went to Marienplatz and bought a jacket."],
+    [12, "Something for the rain", "Alex takes the jacket back: it looks good, but it doesn't have a hood.", "Explain that your jacket has no hood and say you're looking for one for rainy weather.", "Meine Jacke ist ohne Kapuze. Ich suche eine Jacke für Regenwetter.", "My jacket has no hood. I'm looking for a jacket for rainy weather."],
+    [13, "A call for help", "A few days later Alex wakes up with a headache and calls Lea.", "Say what hurts and politely ask Lea for a glass of water.", "Mir tut der Kopf weh. Gib mir bitte ein Glas Wasser.", "My head hurts. Please give me a glass of water."],
+    [14, "A flat in Haidhausen", "Alex moves into a flat near Wiener Platz. Lea comes over to help arrange the furniture.", "Tell Lea where you're putting the chair, then say where it is.", "Ich stelle den Stuhl ans Fenster. Jetzt steht er am Fenster.", "I'm putting the chair by the window. Now it's by the window."],
+    [15, "A weekend in Regensburg", "Once the boxes are unpacked, Alex takes the train out of München for a weekend in Regensburg.", "Tell Lea how you got to Regensburg, where you stayed, and what you couldn't see.", "Ich bin mit dem Zug nach Regensburg gefahren und habe im Hotel übernachtet. Ich konnte die Altstadt nicht besichtigen.", "I went to Regensburg by train and stayed in a hotel. I couldn't visit the old town."],
+    [16, "Staying in or going out?", "Lea wants to hear what Alex thought of the trip and what to do next weekend.", "Give an opinion and explain why you'd stay home if it rains.", "Ich finde, dass die Stadt schön ist. Wenn es regnet, bleibe ich aber zu Hause, weil ich Regen nicht mag.", "I think the city is beautiful. But if it rains, I'll stay home because I don't like rain."],
+    [17, "Lea's birthday", "Lea's birthday is coming up. Alex and their neighbour Sam plan a surprise.", "Tell Sam what you're giving Lea and why.", "Ich schenke ihr ein Buch, weil sie gern liest.", "I'm giving her a book because she likes reading."],
+    [18, "Dressed for the party", "Lea's birthday picnic is in the Englischer Garten. Sam texts Alex to ask what they're wearing.", "Say which jacket and trousers you're wearing.", "Ich trage die blaue Jacke und eine schwarze Hose.", "I'm wearing the blue jacket and black trousers."],
+    [19, "Which bakery is better?", "After the picnic, Alex and Sam compare the bakery at Ostbahnhof with one near Wiener Platz.", "Compare the two bakeries and say where the cake is cheapest.", "Die Bäckerei am Ostbahnhof ist größer als die am Wiener Platz, aber am Wiener Platz ist der Kuchen am billigsten.", "The bakery at Ostbahnhof is bigger than the one at Wiener Platz, but the cake is cheapest at Wiener Platz."],
+    [20, "Settling into a routine", "Alex is getting used to life in München and makes plans with Sam for a walk by the Isar.", "Say you're getting used to life in München and looking forward to the walk.", "Ich gewöhne mich an das Leben in München und freue mich auf unseren Spaziergang.", "I'm getting used to life in Munich and looking forward to our walk."],
+    [21, "At the post office", "Alex has a parcel to send home and wants to find out what it costs.", "Politely ask whether the clerk can tell you the price of sending the parcel.", "Könnten Sie mir sagen, wie viel der Versand kostet?", "Could you tell me how much shipping costs?"],
+    [22, "Plans for next year", "Now that München feels like home, Alex and Lea talk about staying and what they'd like to do next.", "Tell Lea that next year you'll take a course and look for a new job in München.", "Nächstes Jahr werde ich einen Kurs machen und mir in München eine neue Stelle suchen.", "Next year I'll take a course and look for a new job in Munich."],
+    [23, "A story from childhood", "At a neighbourhood gathering in Haidhausen, Sam asks whether Alex liked making things as a kid.", "Tell Sam about a childhood habit, using als for that time of your life.", "Als ich klein war, baute ich oft Dinge mit meinem Vater.", "When I was little, I often built things with my father."],
+    [24, "The bike that broke down", "Alex remembers a bike ride along the Isar that didn't go to plan. Lea wants to know what happened and in what order.", "Say what happened after the chain broke, using nachdem and the past perfect.", "Nachdem die Kette gerissen war, schob ich das Fahrrad nach Hause.", "After the chain had snapped, I pushed the bike home."],
+    [25, "Someone who can help", "Lea says Sam knows how to fix bikes. Alex thinks those skills could help the whole neighbourhood.", "Describe Sam using a relative clause with a preposition.", "Sam ist der Nachbar, mit dem ich mein Fahrrad reparieren kann.", "Sam is the neighbour I can repair my bike with."],
+    [26, "Finding a room", "The neighbours find a room for the repair café near Wiener Platz. They need the landlord's permission and have a deadline.", "Explain whose permission you need and when, using the genitive.", "Wir brauchen die Zustimmung des Vermieters innerhalb einer Woche.", "We need the landlord's permission within a week."],
+    [27, "What if we had more space?", "They can borrow a small room, but Alex imagines what they could do with a larger one.", "Say what you could offer if you had more room.", "Wenn wir mehr Platz hätten, könnten wir auch Fahrräder reparieren.", "If we had more space, we could repair bikes too."],
+    [28, "How the café works", "The repair café opens. Alex writes a sign about what happens to broken devices.", "Explain what gets checked and what must be disposed of separately.", "Die Geräte werden zuerst geprüft. Alte Batterien müssen getrennt entsorgt werden.", "The devices are checked first. Old batteries must be disposed of separately."],
+    [29, "What we're trying to do", "Alex drafts a flyer for the neighbourhood noticeboard: what can people bring to the repair café in Haidhausen, and why is it worth coming?", "Say what the café is trying to do and why, using zu and damit.", "Wir versuchen, alte Geräte zu reparieren, damit weniger Abfall entsteht.", "We try to repair old devices so that less waste is produced."],
+    [30, "Should we open on Sundays?", "Some neighbours can only come on Sundays. Others worry that there aren't enough volunteers.", "Acknowledge the staffing problem but give two reasons to open on Sundays.", "Obwohl wir wenige Helfer haben, sollten wir sonntags öffnen. Dann können sowohl Familien als auch Berufstätige kommen.", "Although we have few volunteers, we should open on Sundays. Then both families and working people can come."],
+    [31, "A final letter", "Just before a busy Sunday, the café's heater breaks. Alex writes to the landlord to get it sorted.", "Say what the message is about and ask to have the heater repaired.", "Es geht darum, dass die Heizung im Reparaturcafé nicht funktioniert. Könnten Sie sie bitte reparieren lassen?", "The heating in the repair café isn't working. Could you please have it repaired?"],
+  ].map(([u, title, scene, mission, de, en]) => [u, { title, scene, mission, de, en }]));
 
   // ---------- registries for the later levels ----------
   // Simple past (Präteritum) of the irregular A1 verbs: the ich / er form. Regular verbs are derived (machen → machte).
@@ -1361,5 +1402,5 @@
   // Helpers the level files share with this one.
   const H = { say, g, exl, tbl, brk, tip, warn, N, Vb, W, P };
 
-  root.DH_CONTENT = { V, DEMO, RULES, SKILLS, CONCEPTS, ORDER, WQ, IMP, KONJ, WRITE, UNITS, LEVELS, PT, BANK, FORMS, ORDER_RULE, H };
+  root.DH_CONTENT = { V, DEMO, RULES, SKILLS, CONCEPTS, ORDER, WQ, IMP, KONJ, WRITE, UNITS, LEVELS, CHAPTERS, PT, BANK, FORMS, ORDER_RULE, H };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -1207,7 +1207,7 @@
     ["He works a lot so that his children can go to university.", "er|*arbeitet|viel,|damit|seine Kinder|*studieren können", "."],
   ];
   C.ORDER_RULE.umzu = { strict: true, text: "<b>um</b> opens the purpose and <b>zu + infinitive</b> closes it. There is no subject in between, because it is the same as in the main clause. ohne … zu and statt … zu are built the same way. With <b>damit</b> the clause has its own subject, and the conjugated verb goes to the end." };
-  C.WRITE.push({ u: 29, task: "Write about a goal you have (a job, an exam, a move): what are you trying to do, what have you decided, and what are you doing in order to reach it? Use at least three infinitives with zu and two purposes with um … zu or damit." });
+  C.WRITE.push({ u: 29, task: "Write a flyer for Alex's repair café in Haidhausen. What are you trying to do, what can neighbours bring, and how can they help? Use at least three infinitives with zu and two purposes with um … zu or damit." });
   C.UNITS.push({
     u: 29, de: "Ziele", en: "Goals, applications and the infinitive with zu", min: 9,
     lesson: [

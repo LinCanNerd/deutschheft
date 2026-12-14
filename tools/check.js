@@ -24,9 +24,14 @@ const CATS = new Set(["abs", "person", "place", "in", "home", "thing", "trans", 
 // units and levels
 const us = C.UNITS.map((U) => U.u);
 us.forEach((u, i) => { if (u !== i + 1 && !only) err(`units must be numbered 1..n in order: found ${u} at position ${i + 1}`); if (i && u <= us[i - 1]) err(`unit ${u} is out of order`); });
-for (const L of C.LEVELS) for (let u = L.from; u <= L.to; u++) if (!us.includes(u) && (!only || L.id.toLowerCase() === only)) warn(`level ${L.id}: unit ${u} is not written yet`);
+for (const L of C.LEVELS) {
+  if (!L.story || !L.arc) err(`level ${L.id}: needs a story arc`);
+  for (let u = L.from; u <= L.to; u++) if (!us.includes(u) && (!only || L.id.toLowerCase() === only)) warn(`level ${L.id}: unit ${u} is not written yet`);
+}
 for (const U of C.UNITS) {
   if (!U.de || !U.en || !U.min || !Array.isArray(U.lesson) || !U.lesson.length) err(`unit ${U.u}: needs de, en, min and lesson sections`);
+  const chapter = C.CHAPTERS[U.u];
+  if (!chapter || ["title", "scene", "mission", "de", "en"].some((key) => !chapter[key])) err(`unit ${U.u}: needs a story scene, mission and translated example`);
   const ids = new Set();
   for (const s of U.lesson || []) { if (!s.id || !s.h || !s.html) err(`unit ${U.u}: a lesson section needs id, h and html`); if (ids.has(s.id)) err(`unit ${U.u}: duplicate section id ${s.id}`); ids.add(s.id); }
   if (!C.WRITE.some((w) => w.u === U.u)) err(`unit ${U.u}: no writing task`);
@@ -167,6 +172,59 @@ for (const id of cat.order) {
 }
 for (const scope of ["all", "met", "weak", "mine", ...C.LEVELS.map((L) => L.id), "u:3"]) {
   for (const it of E.buildArticles(ctx, scope, 30, t0)) checkEx(E.articleEx(cat.cards.get(it.id)), `article ${it.id}`);
+}
+
+// A guided chapter and spaced review have separate queues, including for existing learners.
+{
+  const cat = E.buildCatalog([{ id: "c:test", t: "n", de: "das Testwort", en: "test word" }]);
+  const [old] = cat.byUnit[1], [current, paused, firstNew] = cat.byUnit[2];
+  const cx = {
+    cat, started: new Set([0, 1, 2]), prof: { concepts: { sein: { h: "0000", n: 4 } } },
+    state: { [old]: state[old], [current]: state[current], [paused]: { s: "new", sus: 1 } },
+  };
+  const check = (condition, message) => { if (!condition) err(`guided course: ${message}`); };
+  const settings = { sessionLen: 10, newPerDay: 3 };
+  check(E.courseUnit(cx).u === 2, "resume from the latest started chapter without requiring a new save format");
+  const round = E.buildChapter(cx, 2, settings, 2, t0);
+  check(round.length === 2 && round[0].id === current && round[1].id === firstNew && !!round[1].isNew,
+    "use this chapter's due cards and its next unpaused new card");
+  check(E.buildChapter(cx, 2, settings, 3, t0).every((it) => !it.isNew), "respect the daily new-card goal");
+  check(E.buildChapter(cx, 2, settings, 3, t0, true).filter((it) => it.isNew).length === 5, "allow a deliberate extra round");
+  const review = E.buildReview(cx, settings, 0, t0);
+  check(review.items.some((it) => it.id === old) && review.items.some((it) => it.id === current) &&
+    review.items.some((it) => it.id === "c:test" && it.isNew) && review.items.some((it) => it.weak) &&
+    review.items.every((it) => !it.isNew || cat.cards.get(it.id).u === 0),
+  "review due material from any chapter and include weak spots and personal cards without introducing course cards");
+  for (const id of E.unitNew(cx, 2)) cx.state[id] = state[id];
+  check(E.courseUnit(cx).u === 3, "advance after the chapter's active cards are introduced, even with a paused card");
+  cx.prof.chapter = { u: 1, t: t0 };
+  check(E.courseUnit(cx).u === 1, "honor an explicit chapter change");
+  const last = us[us.length - 1];
+  cx.prof.chapter = { u: last, t: t0 };
+  for (const id of E.unitNew(cx, last)) cx.state[id] = state[id];
+  check(E.courseUnit(cx) === null, "finish the story without forcing learners back to chapters they skipped");
+  const save = (chapter, updatedAt) => ({
+    updatedAt, cards: {}, custom: [], prof: { chapter, stats: {}, created: t0, started: {}, read: {},
+      concepts: {}, days: {}, newDay: { d: "", n: 0 }, badges: {}, bosses: {}, mistakes: [], writing: [] },
+  });
+  const a = save({ u: 2, t: t0 - 20 }, t0), b = save({ u: 1, t: t0 - 10 }, t0 - 10);
+  check(E.mergeStates(a, b).prof.chapter.u === 1, "keep the most recent explicit chapter selection when syncing");
+  a.prof.resetAt = t0 - 5;
+  delete a.prof.chapter;
+  check(!E.mergeStates(a, b).prof.chapter, "do not restore a chapter choice from before a reset");
+}
+
+{
+  const text = "🙂 Ich habe einen Hnud.";
+  const offset = text.indexOf("Hnud");
+  const local = E.proofreadingResult(text, { matches: [
+    { offset, length: 4, replacements: [{ value: "Hund" }], message: "Tippfehler" },
+    { offset: offset + 1, length: 2, replacements: [{ value: "overlap" }] },
+    { offset: text.length + 1, length: 1, replacements: [{ value: "invalid" }] },
+  ] });
+  if (local.corrected !== "🙂 Ich habe einen Hund." || local.mistakes.length !== 1 || local.mistakes[0].wrong !== "Hnud") {
+    err("local proofreader: should apply valid UTF-16 offsets and skip overlapping or out-of-range replacements");
+  }
 }
 
 const count = (t) => C.V.filter((e) => e.t === t).length;

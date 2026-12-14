@@ -16,11 +16,11 @@ python3 "$DIR/build_app.py"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" "$STAGE/usr/bin" "$STAGE/usr/share/$PKG" "$STAGE/usr/share/applications" "$STAGE/usr/share/doc/$PKG" "$DIR/dist"
 cp -r "$DIR/app" "$STAGE/usr/share/$PKG/app"
-cp "$DIR/serve_app.py" "$STAGE/usr/share/$PKG/serve_app.py"
+cp "$DIR/serve_app.py" "$DIR/local_tools.py" "$STAGE/usr/share/$PKG/"
 
 cat > "$STAGE/usr/bin/$PKG" <<'EOF'
 #!/bin/sh
-# Deutschheft: serve the app on 127.0.0.1:47613 (the server quits after a minute idle), then open it in an app window.
+# Deutschheft: serve the app on 127.0.0.1:47613, then open it in an app window.
 for b in google-chrome-stable google-chrome chromium chromium-browser microsoft-edge-stable microsoft-edge brave-browser; do
   if command -v "$b" >/dev/null 2>&1; then BROWSER="$b"; break; fi
 done
@@ -37,7 +37,7 @@ EOF
 cat > "$STAGE/usr/share/applications/$PKG.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Deutschheft
+Name=Deutschheft (Local)
 GenericName=German practice
 Comment=German from A1 to B1 with explained grammar and spaced repetition
 Exec=$PKG

@@ -237,7 +237,7 @@
       ["Ich habe den Zug {verpasst}.", "I missed the train.", "verpassen", "insep"],
       ["Am Montag haben wir das Museum {besichtigt}.", "On Monday we toured the museum.", "besichtigen", "insep"],
       ["Wir haben in einem Hotel {übernachtet}.", "We stayed the night in a hotel.", "übernachten", "ueber"],
-      ["Wir {sind} mit dem Bus nach Berlin {gefahren}.", "We went to Berlin by bus.", "fahren · Perfekt", "move"],
+      ["Wir {sind} mit dem Zug nach Regensburg {gefahren}.", "We went to Regensburg by train.", "fahren · Perfekt", "move"],
       ["Er {ist} in die Straßenbahn {eingestiegen}.", "He got on the tram.", "einsteigen · Perfekt", "change"],
       ["Ich {habe} eine Reise nach Spanien {gebucht}.", "I booked a trip to Spain.", "buchen · Perfekt", "haben"],
     ],
@@ -258,7 +258,7 @@
         comps: ["um acht Uhr am Bahnhof sein", "die Fahrkarten kaufen", "ein Zimmer reservieren"] },
     ],
   };
-  C.WRITE.push({ u: 15, task: "Write about a trip you took. Where did you go and how did you travel (Wir sind mit dem Zug nach … gefahren)? Where did you stay and what did you see (Wir haben … übernachtet / besichtigt)? Add two things you had to do, wanted to do or couldn't do (Wir mussten …, Ich konnte nicht …)." });
+  C.WRITE.push({ u: 15, task: "Write Lea a message about a weekend trip from München to Regensburg, real or imagined. How did you travel (Wir sind mit dem Zug nach … gefahren)? Where did you stay and what did you see (Wir haben … übernachtet / besichtigt)? Add two things you had to do, wanted to do or couldn't do (Wir mussten …, Ich konnte nicht …)." });
   C.UNITS.push({
     u: 15, de: "Unterwegs", en: "Travel, the Perfekt on the road and modal verbs in the past", min: 8,
     lesson: [
