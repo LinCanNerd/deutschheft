@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- icon_art is assets/icons/icon-maskable-512.png, copied in by build_apk.py. The inset maps its full square to the visible part. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background><color android:color="#2340C4" /></background>
+    <foreground><inset android:drawable="@drawable/icon_art" android:inset="13%" /></foreground>
+</adaptive-icon>

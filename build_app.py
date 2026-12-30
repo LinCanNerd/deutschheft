@@ -28,7 +28,7 @@ HEAD = """<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="description" content="German from A1 to B1: spaced-repetition cards, explained grammar drills, an article trainer and weak-spot tracking.">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1E2A26" media="(prefers-color-scheme: dark)">
@@ -38,7 +38,7 @@ HEAD = """<!doctype html>
 <style>:root{color-scheme:light;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0;font:14px system-ui,sans-serif}img{max-width:100%}[hidden]{display:none!important}</style>
 """
 SW_REGISTER = """<script>
-if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol) && !window.DeutschheftAndroid) { // the Android app already has every file
   // a rebuilt app activates its new service worker right away; reload once so the new files are used
   const hadController = !!navigator.serviceWorker.controller;
   let reloaded = false;
@@ -73,30 +73,30 @@ def fetch_fonts():
         return False
 
 
-def main():
+def main(out=OUT, title="Deutschheft (Local)"):
     src = (ROOT / "index.html").read_text()
     head_part, body_part = src.split('<div id="app">', 1)
     body_part = '<div id="app">' + body_part
     head_part = re.sub(r'<meta name="claude:[^>]*>\n', "", head_part)  # hints for the artifact host only
-    head_part = head_part.replace("<title>Deutschheft</title>", "<title>Deutschheft (Local)</title>")
+    head_part = head_part.replace("<title>Deutschheft</title>", f"<title>{title}</title>")
 
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    (OUT / "icons").mkdir(parents=True)
+    if out.exists():
+        shutil.rmtree(out)
+    (out / "icons").mkdir(parents=True)
 
     local_fonts = fetch_fonts()
     if local_fonts:
         head_part = re.sub(r'<link rel="(?:preconnect|stylesheet)" href="https://fonts\.[^"]*"[^>]*>\n?', "", head_part)
         head_part = '<link rel="stylesheet" href="fonts/fonts.css">\n' + head_part
-        shutil.copytree(FONT_DIR, OUT / "fonts")
+        shutil.copytree(FONT_DIR, out / "fonts")
 
     for name in ("icon-192.png", "icon-512.png", "icon-maskable-512.png"):
-        shutil.copy(ICON_DIR / name, OUT / "icons" / name)
+        shutil.copy(ICON_DIR / name, out / "icons" / name)
     for name in JS_FILES:
-        shutil.copy(ROOT / name, OUT / name)
+        shutil.copy(ROOT / name, out / name)
 
     html = HEAD + head_part.strip() + "\n</head>\n<body>\n" + body_part.strip() + "\n" + SW_REGISTER + "</body>\n</html>\n"
-    (OUT / "index.html").write_text(html)
+    (out / "index.html").write_text(html)
 
     manifest = {
         "name": "Deutschheft", "short_name": "Deutschheft", "description": "German from A1 to B1 with explained grammar, an article trainer and spaced repetition.",
@@ -108,11 +108,11 @@ def main():
             {"src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
         ],
     }
-    (OUT / "manifest.webmanifest").write_text(json.dumps(manifest, indent=2) + "\n")
+    (out / "manifest.webmanifest").write_text(json.dumps(manifest, indent=2) + "\n")
 
     # Cache-first service worker; the cache name changes whenever any file changes, so a rebuild ships an update.
-    files = sorted(str(p.relative_to(OUT)) for p in OUT.rglob("*") if p.is_file())
-    digest = hashlib.sha1(b"".join((OUT / f).read_bytes() for f in files)).hexdigest()[:10]
+    files = sorted(str(p.relative_to(out)) for p in out.rglob("*") if p.is_file())
+    digest = hashlib.sha1(b"".join((out / f).read_bytes() for f in files)).hexdigest()[:10]
     sw = f"""const CACHE = "deutschheft-{digest}";
 const FILES = {json.dumps(["./"] + files)};
 self.addEventListener("install", (e) => {{ e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); }});
@@ -124,8 +124,8 @@ self.addEventListener("fetch", (e) => {{
   e.respondWith(caches.match(e.request, {{ ignoreSearch: true }}).then((hit) => hit || fetch(e.request)));
 }});
 """
-    (OUT / "sw.js").write_text(sw)
-    print(f"Built {OUT} ({len(files) + 1} files, fonts {'bundled' if local_fonts else 'from Google'}).")
+    (out / "sw.js").write_text(sw)
+    print(f"Built {out} ({len(files) + 1} files, fonts {'bundled' if local_fonts else 'from Google'}).")
 
 
 if __name__ == "__main__":

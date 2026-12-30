@@ -17,13 +17,18 @@ import sys
 import threading
 import time
 
+import drive_sync
 import local_tools
 
 PORT = 47613
 HOST = f"127.0.0.1:{PORT}"
 APP = pathlib.Path(__file__).resolve().parent / "app"
+PROGRESS = drive_sync.PROGRESS  # a second copy of your progress, kept next to the optional tools
+PROGRESS_MAX = 8 * 1024 * 1024
 IDLE_SECONDS = 60
 last_request = time.time()
+sync = drive_sync.Sync()  # optional: the same progress on your phone, through your Google Drive
+audio_cache = {}  # recent speech, so saying the same thing again is instant
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -40,10 +45,74 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.path == "/api/tools":
             self.reply("application/json", json.dumps({
                 "voice": local_tools.voice_installed(),
+                "voices": [{"id": v, "label": local_tools.VOICES[v][0]} for v in local_tools.installed_voices()],
+                "online": [{"id": v, "label": local_tools.EDGE_VOICES[v][0]} for v in local_tools.online_voices()],
                 "proofreader": local_tools.proofreader_installed(),
+                "sync": drive_sync.enabled(),
             }).encode())
             return
+        if self.path == "/api/progress":
+            if self.headers.get("Host") != HOST:
+                self.send_error(403)
+                return
+            try:
+                data = PROGRESS.read_bytes()
+            except OSError:
+                self.send_error(404)
+                return
+            self.reply("application/json", data)
+            return
+        if self.path == "/api/sync":
+            if self.headers.get("Host") != HOST or not drive_sync.enabled():
+                self.send_error(403 if drive_sync.enabled() else 404)
+                return
+            try:
+                data = sync.pull()
+            except OSError as e:
+                print(f"Deutschheft sync: {e}", file=sys.stderr)
+                self.send_error(503)
+                return
+            if data is None:
+                self.send_response(204)
+                self.end_headers()
+            else:
+                self.reply("application/json", data)
+            return
         super().do_GET()
+
+    def do_PUT(self):
+        """Keep a copy of the progress outside the browser profile, so it survives a different profile or address."""
+        global last_request
+        if self.path != "/api/progress" or self.headers.get("Host") != HOST or self.headers.get("Origin") != f"http://{HOST}":
+            self.send_error(403)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 < length <= PROGRESS_MAX:
+                self.send_error(413)
+                return
+            self.connection.settimeout(10)
+            body = self.rfile.read(length)
+            data = json.loads(body)
+            if not isinstance(data, dict) or not isinstance(data.get("prof"), dict) or not isinstance(data.get("cards"), dict):
+                raise ValueError("not a progress file")
+        except (ValueError, TypeError, TimeoutError, OverflowError):
+            self.send_error(400)
+            return
+        last_request = time.time()
+        try:
+            PROGRESS.parent.mkdir(parents=True, exist_ok=True)
+            tmp = PROGRESS.with_suffix(".tmp")
+            tmp.write_bytes(body)
+            if PROGRESS.exists():
+                os.replace(PROGRESS, PROGRESS.with_suffix(".bak"))
+            os.replace(tmp, PROGRESS)
+        except OSError:
+            self.send_error(500)
+            return
+        sync.schedule()
+        self.send_response(204)
+        self.end_headers()
 
     def reply(self, content_type, data):
         self.send_response(200)
@@ -77,13 +146,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             rate = float(body.get("rate", 0.95))
             if not 0.65 <= rate <= 1.25:
                 raise ValueError("invalid rate")
+            voice = body.get("voice", local_tools.DEFAULT_VOICE)
+            if not isinstance(voice, str):
+                raise ValueError("invalid voice")
         except (ValueError, TypeError, TimeoutError, OverflowError):
             self.send_error(400)
             return
         last_request = time.time()
-        if self.path == "/api/speech" and local_tools.voice_installed():
+        if self.path == "/api/speech" and voice in local_tools.online_voices():
+            lock, content_type = local_tools.edge_lock, "audio/mpeg"
+            generate = lambda: local_tools.synthesize_edge(text, rate, voice)
+        elif self.path == "/api/speech" and local_tools.voice_installed():
             lock, content_type = local_tools.voice_lock, "audio/wav"
-            generate = lambda: local_tools.synthesize(text, rate)
+            generate = lambda: local_tools.synthesize(text, rate, voice)
         elif self.path == "/api/proofread" and local_tools.proofreader_installed():
             lock, content_type = local_tools.proofreader_lock, "application/json"
             generate = lambda: local_tools.proofread(text).encode()
@@ -94,7 +169,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_error(503)
             return
         try:
-            output = generate()
+            key = (self.path, text, rate, voice)
+            output = audio_cache.get(key) if self.path == "/api/speech" else None
+            if output is None:
+                output = generate()
+                if self.path == "/api/speech":
+                    audio_cache[key] = output
+                    while len(audio_cache) > 100:
+                        audio_cache.pop(next(iter(audio_cache)))
         except Exception as e:
             print(f"Deutschheft {self.path}: {type(e).__name__}", file=sys.stderr)
             self.send_error(503)
@@ -124,7 +206,7 @@ def main():
         return  # already running from an earlier launch
     if "--daemon" in sys.argv:
         detach()  # the socket is already listening, so the browser can connect immediately
-    if local_tools.voice_installed() or local_tools.proofreader_installed():
+    if local_tools.voice_installed() or local_tools.proofreader_installed() or drive_sync.enabled():
         server.serve_forever()
         return
     threading.Thread(target=server.serve_forever, daemon=True).start()

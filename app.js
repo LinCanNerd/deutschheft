@@ -35,8 +35,11 @@
   // Inside Claude the page is framed with window.claude; the offline desktop build runs without it.
   const IN_CLAUDE = !!(window.claude && typeof window.claude.use === "function");
   const DESKTOP = !IN_CLAUDE && location.origin === "http://127.0.0.1:47613";
+  // The Android app (android/, build_apk.py) adds this object: speech from the phone, saving a file, saved voice clips at /speech.
+  const ANDROID = (!IN_CLAUDE && window.DeutschheftAndroid) || null;
+  const isPhone = () => window.matchMedia("(max-width: 640px)").matches; // same width as the phone layout in index.html
   const LocalTools = {
-    voice: false, proofreader: false,
+    voice: false, voices: [], online: [], proofreader: false, sync: false,
     async load() {
       if (!DESKTOP) return;
       try {
@@ -44,7 +47,10 @@
         if (!response.ok) return;
         const tools = await response.json();
         this.voice = tools.voice === true;
+        this.voices = Array.isArray(tools.voices) ? tools.voices.filter((v) => v && typeof v.id === "string" && typeof v.label === "string") : [];
+        this.online = Array.isArray(tools.online) ? tools.online.filter((v) => v && typeof v.id === "string" && typeof v.label === "string") : [];
         this.proofreader = tools.proofreader === true;
+        this.sync = tools.sync === true;
         if (this.voice) document.body.classList.remove("no-speech");
         if (UI.view === "write" || UI.view === "profile") safeRender();
       } catch (e) { /* the static app still works */ }
@@ -96,6 +102,8 @@
       pruneOld();
       this.saveLocal();
       FileSave.schedule();
+      ServerSave.schedule();
+      if (ANDROID) SyncFile.schedule(); // on the desktop the local server uploads each change
       parts.forEach((p) => this.dirty.add(p));
       clearTimeout(this.timer);
       this.timer = setTimeout(() => this.flush(), 1500);
@@ -257,6 +265,99 @@
       }
     },
   };
+  // A copy of the progress kept by the local server (~/.local/share/deutschheft/progress.json), so it doesn't depend on
+  // which Chrome profile or address opened the app. Merged in at start-up, rewritten after every change.
+  const ServerSave = {
+    ok: !IN_CLAUDE && location.protocol === "http:" && location.hostname === "127.0.0.1",
+    on: false, timer: null,
+    async init() {
+      if (!this.ok) return;
+      try {
+        const r = await fetch("/api/progress", { cache: "no-store" });
+        if (r.ok) {
+          const data = parseBackup(await r.text());
+          if (data) {
+            const merged = normalize(E.mergeStates(S, normalize(data)));
+            if (E.progressKey(merged) !== E.progressKey(S)) {
+              S = merged;
+              rebuild();
+              Store.saveLocal();
+              toast("Restored your saved progress.");
+              safeRender();
+            }
+          }
+        } else if (r.status !== 404) return;
+        this.on = true;
+        this.schedule(0);
+      } catch (e) { /* server not available; the browser copy still works */ }
+    },
+    schedule(ms = 1500) {
+      if (!this.on) return;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.write(), ms);
+    },
+    async write() {
+      if (!this.on) return;
+      try { await fetch("/api/progress", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(S) }); } catch (e) { /* retried after the next change */ }
+    },
+  };
+  // One progress file shared by the laptop and the phone, in the learner's own Google Drive (drive_sync.py). Each side reads
+  // it, combines it with its own progress and writes back what the file lacks, so neither overwrites the other. On the
+  // desktop the local server reaches Drive; on Android the file was picked with the system's file picker, and the Drive app
+  // does the transfer. Without a connection a round fails quietly and the next one catches up.
+  const SyncFile = {
+    on: false, last: 0, failed: false, busy: false, again: false, timer: null, written: null,
+    init() {
+      this.on = ANDROID ? !!ANDROID.syncFile() : LocalTools.sync;
+      if (!this.on) return;
+      this.run();
+      setInterval(() => { if (document.visibilityState === "visible") this.run(); }, 5 * 60000);
+    },
+    schedule(ms = 8000) {
+      if (!this.on) return;
+      clearTimeout(this.timer);
+      this.timer = setTimeout(() => this.run(), ms);
+    },
+    async run() {
+      if (!this.on) return;
+      if (this.busy) { this.again = true; return; }
+      this.busy = true;
+      clearTimeout(this.timer);
+      try {
+        const r = await fetch(ANDROID ? "/sync-file" : "/api/sync", { cache: "no-store" });
+        if (!r.ok) throw new Error("sync file: " + r.status);
+        const text = r.status === 204 ? "" : (await r.text()).trim();
+        const data = text ? parseBackup(text) : null;
+        // never write over a file that isn't ours; one of ours that was cut off in transfer is replaced
+        if (text && !data && !text.startsWith('{"v":1,')) throw new Error("not a progress file");
+        const remote = data ? normalize(data) : null;
+        const merged = remote ? normalize(E.mergeStates(S, remote)) : S;
+        const mine = UI.view === "session" || UI.view === "profile";
+        if (E.progressKey(merged) !== E.progressKey(S)) {
+          S = merged;
+          rebuild();
+          Store.saveLocal();
+          if (!ANDROID) ServerSave.schedule(0);
+          if (!mine) { toast("Added progress from your other device."); safeRender(); }
+        }
+        if (remote ? E.progressKey(merged) !== E.progressKey(remote) : hasProgress(S)) await this.write();
+        this.last = Date.now(); this.failed = false;
+      } catch (e) { this.failed = true; }
+      this.busy = false;
+      if (this.again) { this.again = false; this.schedule(1000); }
+      if (UI.view === "profile" && !UI.drawer) safeRender();
+    },
+    write() {
+      if (!ANDROID) return ServerSave.write();
+      return new Promise((ok, no) => { this.written = (good) => (good ? ok() : no(new Error("not written"))); ANDROID.writeSyncFile(JSON.stringify(S)); });
+    },
+  };
+  // answers from the Android app: a sync file was picked, or a write has finished
+  if (ANDROID) window.deutschheftSync = (what, good) => {
+    if (what === "written") { if (SyncFile.written) SyncFile.written(good); return; }
+    if (SyncFile.on) SyncFile.run(); else SyncFile.init();
+    render();
+  };
   function offerReplace(data, source, handle) {
     if (!hasProgress(S)) { applyState(data, handle, "replace"); toast(`Loaded ${source}.`); return; }
     UI.drawer = { type: "replace", data, source, handle };
@@ -289,6 +390,7 @@
       catch (e) { if (!e || e.code !== "declined") { UI.drawer = { type: "backup" }; renderDrawer(); } }
       return;
     }
+    if (ANDROID) { ANDROID.saveFile(name, txt); return; }
     const url = URL.createObjectURL(new Blob([txt], { type: "application/json" }));
     const a = document.createElement("a");
     a.href = url; a.download = name;
@@ -299,7 +401,7 @@
 
   async function initCloud() {
     const cl = window.claude;
-    if (!cl || typeof cl.use !== "function") { RT.sync = "local"; RT.syncMsg = "Saved on this computer."; renderTop(); return; }
+    if (!cl || typeof cl.use !== "function") { RT.sync = "local"; RT.syncMsg = ANDROID || isPhone() ? "Saved on this phone." : "Saved on this computer."; renderTop(); return; }
     let db = null, user = null, sample = null;
     try { [db, user, sample] = await Promise.all([cl.use("db"), cl.use("user"), cl.use("sample")]); } catch (e) { /* treat as absent */ }
     RT.sample = sample || null;
@@ -354,6 +456,7 @@
     voice: null,
     voices: [],
     init() {
+      if (ANDROID) return;
       if (!this.ok) { document.body.classList.add("no-speech"); return; }
       const load = () => {
         try {
@@ -373,39 +476,91 @@
     },
     best() { return this.voices[0] || null; },
     natural(v) { return !!v && voiceScore(v) >= 50; },
-    usesPiper() {
-      return LocalTools.voice && !this.voices.some((v) => v.name === S.prof.settings.voiceName);
+    // The offline voice to use: the chosen "piper:<id>" voice, or the first installed one unless a device voice is chosen.
+    piperId() {
+      if (!LocalTools.voice) return null;
+      const want = S.prof.settings.voiceName || "";
+      const own = LocalTools.voices.find((v) => "piper:" + v.id === want);
+      if (own) return own.id;
+      if (LocalTools.online.some((v) => v.id === want)) return want;
+      if (this.voices.some((v) => v.name === want)) return null;
+      return LocalTools.voices.length ? LocalTools.voices[0].id : "";
     },
-    hasVoice() { return this.usesPiper() || !!this.voice; },
+    usesPiper() { return this.piperId() !== null; },
+    hasVoice() { return !!ANDROID || this.usesPiper() || !!this.voice; },
     stopAudio() {
       if (this.request) this.request.abort();
+      if (ANDROID) ANDROID.stopSpeech();
       if (this.player) { this.player.pause(); this.player.removeAttribute("src"); }
       if (this.audioURL) URL.revokeObjectURL(this.audioURL);
       this.request = this.player = this.audioURL = null;
+    },
+    // Audio from the local server is kept for a while, and the answer of the current exercise is fetched before it is
+    // needed, so an online voice (about a second away) is ready by the time it is spoken.
+    cache: new Map(),
+    audio(t, rate, id) {
+      const key = `${id}|${rate}|${t}`;
+      let p = this.cache.get(key);
+      this.cache.delete(key);
+      if (!p) {
+        p = LocalTools.post("speech", { text: t, rate, voice: id }).then((r) => r.blob());
+        p.catch(() => { if (this.cache.get(key) === p) this.cache.delete(key); });
+      }
+      this.cache.set(key, p);
+      while (this.cache.size > 60) this.cache.delete(this.cache.keys().next().value);
+      return p;
+    },
+    prefetch(t) {
+      const id = t && this.piperId();
+      if (id) this.audio(t, +S.prof.settings.voiceRate || 0.95, id).catch(() => {});
     },
     async say(t, opts) {
       if (!t) return;
       this.stopAudio();
       if (this.ok) speechSynthesis.cancel();
       const rate = (opts && opts.rate) || +S.prof.settings.voiceRate || 0.95;
-      if (this.usesPiper()) {
-        const request = this.request = new AbortController();
-        try {
-          const response = await LocalTools.post("speech", { text: t, rate }, request.signal);
-          const audio = await response.blob();
-          if (request.signal.aborted) return;
-          this.audioURL = URL.createObjectURL(audio);
-          this.player = new Audio(this.audioURL);
-          this.player.onended = () => { if (this.request === request) this.stopAudio(); };
-          await this.player.play();
-          return;
-        } catch (e) {
-          if (request.signal.aborted) return;
-          this.stopAudio();
-          if (!this.voice) { toast("Offline voice unavailable. Reopen Deutschheft from the app launcher to reconnect."); return; }
+      if (ANDROID) { this.sayAndroid(t, rate); return; }
+      const piper = this.piperId();
+      if (piper !== null) {
+        // an online voice falls back to the offline one when there is no connection
+        const tries = piper.startsWith("edge:") && LocalTools.voices.length ? [piper, LocalTools.voices[0].id] : [piper];
+        for (const id of tries) {
+          const request = this.request = new AbortController();
+          try {
+            const audio = await this.audio(t, rate, id);
+            if (request.signal.aborted) return;
+            this.audioURL = URL.createObjectURL(audio);
+            this.player = new Audio(this.audioURL);
+            this.player.onended = () => { if (this.request === request) this.stopAudio(); };
+            await this.player.play();
+            return;
+          } catch (e) {
+            if (request.signal.aborted) return;
+            this.stopAudio();
+          }
         }
+        if (!this.voice) { toast("Offline voice unavailable. Reopen Deutschheft from the app launcher to reconnect."); return; }
       }
       this.sayBrowser(t, rate);
+    },
+    // Android: the saved clip of the natural voice, or the phone's own German voice for text without one. The clips were
+    // made at speed 0.95 ("Natural"), so other speeds play them slower or faster.
+    async sayAndroid(t, rate) {
+      const request = this.request = new AbortController();
+      try {
+        const r = await fetch(`/speech?${new URLSearchParams({ t: t.trim() })}`, { signal: request.signal });
+        if (!r.ok) throw new Error("no clip");
+        const audio = await r.blob();
+        if (request.signal.aborted) return;
+        this.audioURL = URL.createObjectURL(audio);
+        this.player = new Audio(this.audioURL);
+        this.player.playbackRate = rate / 0.95;
+        this.player.onended = () => { if (this.request === request) this.stopAudio(); };
+        await this.player.play();
+      } catch (e) {
+        if (request.signal.aborted) return;
+        if (!ANDROID.speak(t, rate)) toast("This one needs a German voice on your phone. Add one in Android's text-to-speech settings.");
+      }
     },
     sayBrowser(t, rate, voice) {
       if (!this.ok || !t) return;
@@ -601,6 +756,13 @@
       const s = UI.session;
       const focusEl = s.phase === "feedback" || s.phase === "intro" ? $("#go") : $("#ans") || $("#b0");
       if (focusEl) focusEl.focus({ preventScroll: s.phase === "feedback" });
+      // on a phone the answer can push the explanation below the button bar: bring as much of it into view as fits.
+      // A typed answer closes the keyboard first, which makes the page taller.
+      const fb = s.phase === "feedback" && isPhone() && $(".fb");
+      if (fb) setTimeout(() => {
+        const r = fb.getBoundingClientRect(), under = r.bottom - (window.innerHeight - 92);
+        if (fb.isConnected && under > 0) window.scrollBy({ top: Math.min(under, r.top - 72), behavior: "smooth" });
+      }, s.ex.kind === "type" || s.ex.kind === "cloze" ? 300 : 0);
     }
     if (UI.view === "lesson" && UI.lessonA) {
       const el = document.getElementById("sec-" + UI.lessonA);
@@ -785,7 +947,7 @@
     const jump = LEVELS.length < 2 ? "" : `<nav class="lv-jump" aria-label="Jump to a section">${LEVELS.map((L) => `<button class="lv-pill ${L === CL ? "cur" : ""}" data-act="level-jump" data-l="${L.id}">${L.id}</button>`).join("")}</nav>`;
     return `<div class="stack">
       <div class="section-h"><div><div class="eyebrow">Lernpfad · ${LEVELS[0].id}${LEVELS.length > 1 ? " → " + LEVELS[LEVELS.length - 1].id : ""}</div><h1 style="font-size:var(--t-2xl)">Your path</h1></div>${jump}</div>
-      <p class="muted prose">Follow Alex from the first hello to running a repair café. Each chapter builds toward one thing you can say or do in German. Learn the rule, practise in that chapter, then try the scene aloud. You can jump to any chapter or mark familiar material as known.</p>
+      <p class="muted prose page-intro">Follow Alex from the first hello to running a repair café. Each chapter builds toward one thing you can say or do in German. Learn the rule, practise in that chapter, then try the scene aloud. You can jump to any chapter or mark familiar material as known.</p>
       <div class="levels">${secs}</div></div>`;
   }
   function viewLesson() {
@@ -863,6 +1025,7 @@
     }
     if (!ex) { finishSession(); return; }
     Object.assign(s, { ex, res: null, phase: ex.kind === "intro" ? "intro" : "ask", tiles: [], input: null, chosen: null, grade: null, pendingXp: 0, easy: false, claude: null });
+    if (S.prof.settings.autoSay && ex.sayAfter) Speech.prefetch(ex.sayAfter);
     if (ex.sayFirst && ex.say) setTimeout(() => Speech.say(ex.say), 250);
     else if (ex.kind === "intro" && ex.say && S.prof.settings.autoSay) setTimeout(() => Speech.say(ex.say), 250);
   }
@@ -1303,7 +1466,7 @@
     const empty = !deck.length;
     return `<div class="stack">
       <div class="section-h"><div><div class="eyebrow">Artikeltrainer</div><h1 style="font-size:var(--t-2xl)"><span class="g-der">der</span>, <span class="g-die">die</span> or <span class="g-das">das</span>?</h1></div></div>
-      <p class="muted prose">Flash cards with nothing but the noun. You pick the article, and the card turns over in the article's colour with the reason: the ending or the meaning that decides it, or an honest “no rule, learn it with its colour”. Nouns you miss come back sooner and more often.</p>
+      <p class="muted prose page-intro">Flash cards with nothing but the noun. You pick the article, and the card turns over in the article's colour with the reason: the ending or the meaning that decides it, or an honest “no rule, learn it with its colour”. Nouns you miss come back sooner and more often.</p>
       <div class="cols">
         <section class="sheet pad stack">
           <div class="card-h" style="margin:0"><h2>Start a round</h2></div>
@@ -1371,7 +1534,7 @@
       .map(([v, l]) => `<option value="${v}" ${UI.fs === v ? "selected" : ""}>${l}</option>`).join("");
     return `<div class="stack">
       <div class="section-h"><div><div class="eyebrow">Karten</div><h1 style="font-size:var(--t-2xl)">Your cards</h1></div><button class="btn btn-accent" data-act="add-card">${I.plus} Add a card</button></div>
-      <p class="muted prose">Every word and grammar skill is a card with its own review schedule, as in Anki. Open a card to see its explanation, pause it, or reset it. Your own cards go into the spaced review queue.</p>
+      <p class="muted prose page-intro">Every word and grammar skill is a card with its own review schedule, as in Anki. Open a card to see its explanation, pause it, or reset it. Your own cards go into the spaced review queue.</p>
       <div class="status-sum" id="scount">${statusCounts()}</div>
       <section class="sheet">
         <div class="toolbar pad" style="margin:0;padding-bottom:12px">
@@ -1648,17 +1811,25 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
   }
   const VOICE_SAMPLE = "Servus! Ich heiße Anna und ich wohne in München. Wie geht es dir?";
   function voiceFields(set) {
+    const speed = `<div class="field"><label for="set-rate">Speaking speed</label><select id="set-rate" data-set="voiceRate">${[[0.75, "Slow"], [0.85, "A bit slower"], [0.95, "Natural"], [1.05, "Quick"]].map(([v, l]) => `<option value="${v}" ${+set.voiceRate === v ? "selected" : ""}>${l}</option>`).join("")}</select><span class="help">Very slow speech sounds more robotic; "Natural" usually sounds best.</span></div>`;
+    if (ANDROID) return `<div class="field"><span class="lbl">German voice</span><div class="row"><button class="btn btn-sm" data-say="${esc(C.CHAPTERS[1].de)}" type="button"><span class="i-say"></span>Test voice</button></div><span class="help">Most sentences use the natural voice saved in this app. The rest use your phone's German voice, which you can change in Android's text-to-speech settings.</span></div>${speed}`;
     if (!Speech.ok && !LocalTools.voice) return "";
     const vs = Speech.voices, cur = Speech.voice, best = Speech.best();
     const lbl = (v) => `${esc(v.name.replace(/\s*\((Deutsch|German)[^)]*\)\s*$/i, ""))}${/^de[-_](AT|CH)/i.test(v.lang) ? (/AT/i.test(v.lang) ? " · Österreich" : " · Schweiz") : ""}`;
-    const auto = LocalTools.voice ? "Thorsten · Offline neural voice" : best ? `Automatic (${lbl(best)})` : "Automatic";
-    const sel = vs.length || LocalTools.voice ? `<select id="set-voice" data-set="voiceName" style="flex:1;min-width:0;width:100%"><option value="" ${!set.voiceName || !vs.some((v) => v.name === set.voiceName) ? "selected" : ""}>${auto}</option>${vs.map((v) => `<option value="${esc(v.name)}" ${set.voiceName === v.name ? "selected" : ""}>${lbl(v)}</option>`).join("")}</select>`
+    const piper = LocalTools.voices;
+    const auto = LocalTools.voice ? `${piper.length ? piper[0].label : "Thorsten"} · Offline neural voice (automatic)` : best ? `Automatic (${lbl(best)})` : "Automatic";
+    const known = (n) => vs.some((v) => v.name === n) || piper.some((v) => "piper:" + v.id === n) || LocalTools.online.some((v) => v.id === n);
+    const group = (label, items) => items ? `<optgroup label="${label}">${items}</optgroup>` : "";
+    const piperOpts = piper.slice(1).map((v) => `<option value="piper:${esc(v.id)}" ${set.voiceName === "piper:" + v.id ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+    const deviceOpts = vs.map((v) => `<option value="${esc(v.name)}" ${set.voiceName === v.name ? "selected" : ""}>${lbl(v)}</option>`).join("");
+    const onlineOpts = LocalTools.online.map((v) => `<option value="${esc(v.id)}" ${set.voiceName === v.id ? "selected" : ""}>${esc(v.label)}</option>`).join("");
+    const sel = vs.length || LocalTools.voice ? `<select id="set-voice" data-set="voiceName" style="flex:1;min-width:0;width:100%"><option value="" ${!set.voiceName || !known(set.voiceName) ? "selected" : ""}>${auto}</option>${group("Online neural voices (text is sent to Microsoft)", onlineOpts)}${piper.length > 1 ? group("Offline neural voices", piperOpts) + group("Voices on this device", deviceOpts) : deviceOpts}</select>`
       : `<span class="muted small">Looking for German voices on this device…</span>`;
-    const tip = DESKTOP ? (LocalTools.voice ? "Thorsten runs on this computer with Piper. Text is never sent to an online voice." : "Only German voices installed on this device are used. Install the offline tools to add the Thorsten neural voice.") :
+    const tip = DESKTOP ? (LocalTools.voice ? (/^edge:/.test(set.voiceName) ? "This online voice sends the German text you practise to Microsoft's speech service, and falls back to the offline voice when there is no connection. All other voices run on this computer." : "Offline voices run on this computer with Piper. Text is never sent to an online voice unless you pick one from the online list.") : "Only German voices installed on this device are used. Install the offline tools to add neural voices such as Thorsten, Kerstin and Ramona.") :
       cur && Speech.natural(cur) ? "Voices come from your device, so the list differs between computers and phones."
       : `Only basic voices were found on this device. For a much more natural voice: on Mac or iPhone, go to System Settings → Accessibility → Spoken Content → System voice → Manage voices, and download a German <b>Premium</b> or <b>Enhanced</b> voice (Anna, Petra or Markus). On Windows, open this page in Microsoft Edge to get its "Natural" German voices (Katja, Conrad, Amala). In Chrome, pick "Google Deutsch". Then reload the page.`;
     return `<div class="field"><label for="set-voice">German voice</label><div class="row" style="flex-wrap:nowrap">${sel}<button class="btn btn-sm" data-say="${esc(VOICE_SAMPLE)}" type="button"><span class="i-say"></span>Test</button></div><span class="help">${tip}</span></div>
-          <div class="field"><label for="set-rate">Speaking speed</label><select id="set-rate" data-set="voiceRate">${[[0.75, "Slow"], [0.85, "A bit slower"], [0.95, "Natural"], [1.05, "Quick"]].map(([v, l]) => `<option value="${v}" ${+set.voiceRate === v ? "selected" : ""}>${l}</option>`).join("")}</select><span class="help">Very slow speech sounds more robotic; "Natural" usually sounds best.</span></div>`;
+          ${speed}`;
   }
   function viewProfile() {
     const p = S.prof, lv = level(p.xp), set = p.settings;
@@ -1708,6 +1879,13 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
   }
   function dataSection(syncTxt) {
     const f = FileSave, nm = f.handle ? esc(f.handle.name) : "";
+    const at = (t) => new Date(t).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    const y = SyncFile, yState = y.failed ? `<p>Couldn't reach the file in Google Drive${y.last ? ` since ${at(y.last)}` : ""}. Your progress is safe on this ${ANDROID ? "phone" : "computer"}, and the app keeps trying.</p>` :
+      `<p>${y.last ? `Up to date with Google Drive at ${at(y.last)}.` : "Checking Google Drive…"}</p>`;
+    const syncBlock = ANDROID ? (y.on ? `${yState}<div class="row"><button class="btn btn-sm" data-act="sync-now">Sync now</button><button class="btn btn-sm btn-ghost" data-act="sync-off">Stop syncing</button></div>` :
+      `<p class="small muted">Keeps this phone and your laptop on the same progress through one file in your Google Drive. Turn it on first on the laptop, then pick <b>deutschheft-progress.json</b> in the folder <b>Deutschheft</b> in Google Drive.</p><div class="row"><button class="btn btn-accent btn-sm" data-act="sync-pick">Choose the sync file…</button></div>`) :
+      !DESKTOP ? "" : y.on ? `${yState}<div class="row"><button class="btn btn-sm" data-act="sync-now">Sync now</button></div>` :
+      `<p class="small muted">Keeps this computer and the Android app on the same progress through one file in your Google Drive. To turn it on, run <span class="code">python3 drive_sync.py --setup</span> in the Deutschheft folder.</p>`;
     const h3 = (t) => `<h3 style="font-size:var(--t-md)">${t}</h3>`;
     let fileRow = "";
     if (f.state === "on") fileRow = `<p>Saving to <b>${nm}</b> after every answer${f.last ? `, last at ${new Date(f.last).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}` : ""}.</p>
@@ -1717,10 +1895,11 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     else fileRow = `<p class="small muted">Keep your progress in a JSON file on your computer, for example in a synced folder. The app updates it after every answer. When it starts, it adds anything new in the file, such as progress saved from another computer.</p>
       <div class="row"><button class="btn btn-accent btn-sm" data-act="file-choose">Choose a save file…</button><button class="btn btn-sm" data-act="file-open">Open an existing save file…</button></div>`;
     return `<section class="sheet pad stack"><div class="card-h"><h2>Your data</h2><span class="row small"><span class="sync-dot ${RT.sync === "cloud" || f.state === "on" ? "on" : ""}"></span>${esc(syncTxt)}</span></div>
+      ${syncBlock ? `<div class="stack" style="gap:8px">${h3(ANDROID ? "Sync with your laptop" : "Sync with your phone")}${syncBlock}</div>` : ""}
       ${f.ok ? `<div class="stack" style="gap:8px">${h3("Save file")}${fileRow}</div>` : ""}
       <div class="stack" style="gap:8px">${h3("Backups")}
         <p class="small muted">A backup file holds your card schedules, XP, badges and personal cards. Load one from another device or the hosted version to keep your progress here. You can combine it with progress already on this device.</p>
-        <div class="row"><button class="btn btn-sm" data-act="export-file">${IN_CLAUDE ? "Save" : "Download"} backup file</button><button class="btn btn-sm" data-act="import-file">Load backup file…</button><button class="btn btn-sm btn-ghost" data-act="backup-copy">Copy as text</button><button class="btn btn-sm btn-ghost" data-act="restore-open">Paste text</button><input type="file" id="imp" accept=".json,application/json" hidden></div>
+        <div class="row"><button class="btn btn-sm" data-act="export-file">${IN_CLAUDE || ANDROID ? "Save" : "Download"} backup file</button><button class="btn btn-sm" data-act="import-file">Load backup file…</button><button class="btn btn-sm btn-ghost" data-act="backup-copy">Copy as text</button><button class="btn btn-sm btn-ghost" data-act="restore-open">Paste text</button><input type="file" id="imp" accept=".json,application/json" hidden></div>
       </div>
       <div class="row"><span style="flex:1"></span><button class="btn btn-ghost btn-danger btn-sm" data-act="reset-open">Reset all progress</button></div>
     </section>`;
@@ -1746,7 +1925,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
         <p class="muted small">Not sure about all of it? Mark single units instead, or test yourself first with the article trainer and a unit's Practise button.</p>
         <div class="row"><button class="btn btn-primary" data-act="level-known-yes" data-l="${L.id}">Mark ${L.id} as known</button><button class="btn" data-act="drawer-close">Cancel</button></div>`;
     } else if (d.type === "reset") {
-      body = `<div class="drawer-h"><h2>Reset all progress?</h2>${closeBtn()}</div><div class="confirm"><p>This deletes your card schedules, XP, streak, badges and your own cards${RT.sync === "cloud" ? " from your account and this browser" : FileSave.state === "on" ? " from this app and your save file" : " from this app"}. Copy a backup first if you might want them back.</p>
+      body = `<div class="drawer-h"><h2>Reset all progress?</h2>${closeBtn()}</div><div class="confirm"><p>This deletes your card schedules, XP, streak, badges and your own cards${RT.sync === "cloud" ? " from your account and this browser" : SyncFile.on ? " here and on your other device, which are synced" : FileSave.state === "on" ? " from this app and your save file" : " from this app"}. Copy a backup first if you might want them back.</p>
         <div class="row"><button class="btn btn-danger" data-act="reset-yes">Delete everything</button><button class="btn" data-act="drawer-close">Cancel</button></div></div>`;
     } else if (d.type === "restore") {
       body = `<div class="drawer-h"><h2>Restore from backup</h2>${closeBtn()}</div><div class="field"><label for="restore-text">Paste a backup copied from this page</label><textarea id="restore-text" rows="8"></textarea></div>
@@ -1846,9 +2025,23 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     Store.touch("profile");
   }
 
+  // the path is long on a phone: open it at the current chapter unless that is already in view
+  function showCurrentUnit() {
+    const el = $(".unit.current");
+    if (el && el.getBoundingClientRect().bottom > window.innerHeight - 80) el.scrollIntoView({ block: "center" });
+  }
+  // Android's Back button: close the open sheet, else end the session, else go up a level. False on Today, where Back leaves the app.
+  if (ANDROID) window.deutschheftBack = () => {
+    if (UI.drawer) { UI.drawer = null; renderDrawer(); return true; }
+    if (UI.view === "session") { quitSession(); return true; }
+    if (UI.view === "home") return false;
+    ACTIONS.nav({ dataset: { v: UI.view === "lesson" ? "path" : "home" } });
+    return true;
+  };
+
   // ---------- actions ----------
   const ACTIONS = {
-    nav: (el) => { UI.view = el.dataset.v; UI.drawer = null; if (UI.view === "write" && !UI.write) newTask(); render(); window.scrollTo(0, 0); },
+    nav: (el) => { UI.view = el.dataset.v; UI.drawer = null; if (UI.view === "write" && !UI.write) newTask(); render(); window.scrollTo(0, 0); if (UI.view === "path" && isPhone()) showCurrentUnit(); },
     start: () => startSession("review"),
     "chapter-practice": (el) => {
       const u = +el.dataset.u;
@@ -1977,6 +2170,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
       if (!UI.drawer.confirmDel) { UI.drawer = Object.assign({}, UI.drawer, { confirmDel: true }); renderDrawer(); return; }
       S.custom = S.custom.filter((c) => c.id !== id);
       delete S.cards[id];
+      (S.prof.gone = S.prof.gone || {})[id] = Date.now(); // so a copy on another device doesn't bring it back
       rebuild();
       Store.touch("cards", "profile");
       UI.drawer = null;
@@ -1997,6 +2191,9 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     "lesson-ask": (el) => askLesson(+el.dataset.u),
     "backup-copy": () => copyText(JSON.stringify(S), "Backup copied. Paste it somewhere safe.", { type: "backup" }),
     "restore-open": () => { UI.drawer = { type: "restore" }; renderDrawer(); },
+    "sync-pick": () => ANDROID.pickSyncFile(),
+    "sync-now": () => { SyncFile.run(); toast("Syncing…"); },
+    "sync-off": () => { ANDROID.forgetSyncFile(); SyncFile.on = false; toast("Stopped syncing. Your progress stays on this phone."); render(); },
     "export-file": () => exportFile(),
     "import-file": () => { const i = $("#imp"); if (i) i.click(); },
     "load-merge": async () => {
@@ -2099,7 +2296,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
       } else if (ex.kind === "order" && ev.key === "Backspace" && s.tiles.length) { ev.preventDefault(); s.tiles.pop(); render(); }
     }
   });
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { Store.flush(); FileSave.write(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") { Store.flush(); FileSave.write(); ServerSave.write(); if (ANDROID) SyncFile.run(); } else SyncFile.run(); });
 
   // ---------- boot ----------
   function snapshot() {
@@ -2121,11 +2318,12 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     }
     render();
     initCloud();
-    LocalTools.load();
+    const tools = LocalTools.load();
     if (!IN_CLAUDE) {
       // ask the browser not to evict this app's storage, then reconnect the save file if one was chosen
       try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* optional */ }
       FileSave.init();
+      Promise.all([tools, ServerSave.init()]).then(() => SyncFile.init());
     }
     try { if (window.claude && window.claude.hot && window.claude.hot.snapshot) window.claude.hot.snapshot(snapshot); } catch (e) { /* not in a viewer */ }
   }

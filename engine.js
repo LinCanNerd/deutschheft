@@ -1837,6 +1837,9 @@
     for (const [id, st] of Object.entries(newer.cards)) if (!cards[id] || (+st.t || 0) >= (+cards[id].t || 0)) cards[id] = st;
     const custom = [...newer.custom];
     for (const c of older.custom) if (!custom.some((x) => x.id === c.id)) custom.push(c);
+    // personal cards deleted on one side stay deleted
+    const gone = Object.assign({}, pa.gone, pb.gone);
+    for (const id of Object.keys(gone)) { delete cards[id]; const i = custom.findIndex((c) => c.id === id); if (i >= 0) custom.splice(i, 1); }
     // XP and answer counts: start from the side with more XP and add what the other side earned on each day beyond it
     const base = (+pa.xp || 0) >= (+pb.xp || 0) ? pa : pb, other = base === pa ? pb : pa;
     let xp = +base.xp || 0, answers = +base.stats.answers || 0, correct = +base.stats.correct || 0;
@@ -1867,6 +1870,7 @@
       writing: byKey([...pa.writing, ...pb.writing], (w) => String(w.t), 12),
       resetAt: R || undefined,
     });
+    if (Object.keys(gone).length) prof.gone = gone;
     const chapter = [newer.prof.chapter, older.prof.chapter].filter(Boolean).sort((x, y) => y.t - x.t)[0];
     if (chapter) prof.chapter = chapter;
     if (!prof.resetAt) delete prof.resetAt;

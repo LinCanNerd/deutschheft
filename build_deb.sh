@@ -16,7 +16,7 @@ python3 "$DIR/build_app.py"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/DEBIAN" "$STAGE/usr/bin" "$STAGE/usr/share/$PKG" "$STAGE/usr/share/applications" "$STAGE/usr/share/doc/$PKG" "$DIR/dist"
 cp -r "$DIR/app" "$STAGE/usr/share/$PKG/app"
-cp "$DIR/serve_app.py" "$DIR/local_tools.py" "$STAGE/usr/share/$PKG/"
+cp "$DIR/serve_app.py" "$DIR/local_tools.py" "$DIR/drive_sync.py" "$STAGE/usr/share/$PKG/"
 
 cat > "$STAGE/usr/bin/$PKG" <<'EOF'
 #!/bin/sh
