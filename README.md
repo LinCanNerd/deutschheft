@@ -10,7 +10,7 @@ The path follows Alex through München, from meeting the neighbours in Haidhause
 | **A2** Making München home | 14–22 | Move into a flat near Wiener Platz, talk about a weekend in Regensburg and get to know the neighbourhood. |
 | **B1** Getting involved in München | 23–31 | Tell a story, write a flyer for the Haidhausen repair café, debate opening hours and write to the landlord. |
 
-**Today** shows the next chapter and what you'll be able to say in the scene. Read the lesson, practise its words and grammar, then try the scene aloud with an optional model answer. Once you've met the chapter's cards, Today points to the next chapter. Explore or switch chapters from **Path** without losing earlier progress.
+**Today** shows the next chapter and what you'll be able to say in the scene. Read the lesson, practise its words and grammar, then try the scene aloud with an optional model answer. There is no daily limit on new cards: once you've met all of a chapter's cards, you can go straight on to the next chapter, with or without reading its lesson first. Explore or switch chapters from **Path** without losing earlier progress.
 
 **Spaced review** is separate from the story. It brings back due cards and weak spots from across the course, and introduces your personal cards. The **Artikel** tab is a flash-card trainer with just the nouns: pick der, die or das, and the card turns over with the rule behind the article. Nouns you miss come back more often.
 

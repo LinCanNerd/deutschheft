@@ -183,14 +183,18 @@ for (const scope of ["all", "met", "weak", "mine", ...C.LEVELS.map((L) => L.id),
     state: { [old]: state[old], [current]: state[current], [paused]: { s: "new", sus: 1 } },
   };
   const check = (condition, message) => { if (!condition) err(`guided course: ${message}`); };
-  const settings = { sessionLen: 10, newPerDay: 3 };
+  const settings = { sessionLen: 10 };
   check(E.courseUnit(cx).u === 2, "resume from the latest started chapter without requiring a new save format");
-  const round = E.buildChapter(cx, 2, settings, 2, t0);
-  check(round.length === 2 && round[0].id === current && round[1].id === firstNew && !!round[1].isNew,
-    "use this chapter's due cards and its next unpaused new card");
-  check(E.buildChapter(cx, 2, settings, 3, t0).every((it) => !it.isNew), "respect the daily new-card goal");
-  check(E.buildChapter(cx, 2, settings, 3, t0, true).filter((it) => it.isNew).length === 5, "allow a deliberate extra round");
-  const review = E.buildReview(cx, settings, 0, t0);
+  const round = E.buildChapter(cx, 2, settings, t0);
+  check(round.length === 10 && round[0].id === firstNew && round.every((it) => it.isNew && it.id !== paused), "fill a round with the chapter's next unpaused new cards");
+  const fresh = E.unitNew(cx, 2), rest = Object.assign({}, cx, { state: Object.assign({}, cx.state) });
+  for (const id of fresh.slice(0, -2)) rest.state[id] = { s: "learn", st: 0, d: t0 + 1 };
+  // newDay and newPerDay are what older versions saved: a used-up limit must not hold back the last cards
+  rest.prof = Object.assign({}, cx.prof, { newDay: { d: E.dayKey(t0), n: 99 } });
+  const last2 = E.buildChapter(rest, 2, Object.assign({ newPerDay: 3 }, settings), t0);
+  check(last2.length === 3 && last2[0].id === current && last2.slice(1).every((it, i) => it.isNew && it.id === fresh[fresh.length - 2 + i]),
+    "always offer the chapter's last new cards, after its due cards, with no daily limit");
+  const review = E.buildReview(cx, settings, t0);
   check(review.items.some((it) => it.id === old) && review.items.some((it) => it.id === current) &&
     review.items.some((it) => it.id === "c:test" && it.isNew) && review.items.some((it) => it.weak) &&
     review.items.every((it) => !it.isNew || cat.cards.get(it.id).u === 0),

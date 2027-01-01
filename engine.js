@@ -1704,11 +1704,11 @@
       units.reduce((u, U) => (ctx.started.has(U.u) ? U.u : u), units[0].u);
     return units.find((U) => U.u >= anchor && unitNew(ctx, U.u).length) || null;
   }
-  function buildChapter(ctx, unit, settings, newToday, now, more = false) {
+  // New cards come first, as many as fit in a session; the chapter's due cards fill what's left. There is no daily limit.
+  function buildChapter(ctx, unit, settings, now) {
     if (!C.CHAPTERS[unit]) return [];
     const ids = ctx.cat.byUnit[unit] || [];
-    const budget = more ? 5 : Math.max(0, settings.newPerDay - newToday);
-    const fresh = unitNew(ctx, unit).slice(0, Math.min(settings.sessionLen, budget));
+    const fresh = unitNew(ctx, unit).slice(0, settings.sessionLen);
     const due = ids.filter((id) => {
       const st = ctx.state[id];
       return st && !st.sus && st.s !== "new" && st.d <= now;
@@ -1716,13 +1716,12 @@
     return [...due.slice(0, settings.sessionLen - fresh.length).map((id) => ({ k: "card", id })),
       ...fresh.map((id) => ({ k: "card", id, isNew: true }))];
   }
-  function buildReview(ctx, settings, newToday, now) {
+  function buildReview(ctx, settings, now) {
     const N = settings.sessionLen;
     const due = dueCards(ctx, now);
     // Personal cards are independent of the course; introduce them in the review queue.
     const fresh = unitNew(ctx, 0);
-    const newLeft = Math.max(0, settings.newPerDay - newToday);
-    const nNew = Math.min(newLeft, fresh.length, Math.max(N - due.length, Math.ceil(N / 5)));
+    const nNew = Math.min(fresh.length, Math.max(N - due.length, Math.ceil(N / 5)));
     const reviews = due.slice(0, Math.max(0, N - nNew));
     const weak = weakList(ctx.prof).slice(0, 2);
     const nWeak = weak.length ? Math.min(Math.ceil(N * 0.2), weak.length * 2) : 0;
@@ -1737,7 +1736,7 @@
       const c = weak[i % weak.length].id;
       items.splice(Math.min(items.length, 2 + rnd(Math.max(1, items.length - 1))), 0, { k: "concept", c, weak: true });
     }
-    return { items, counts: { review: reviews.length, fresh: news.length, weak: nWeak, dueTotal: due.length, newAvail: Math.min(newLeft, fresh.length) } };
+    return { items, counts: { review: reviews.length, fresh: news.length, weak: nWeak, dueTotal: due.length } };
   }
   function buildExtra(ctx, unit, n) {
     const seen = ctx.cat.order.filter((id) => {

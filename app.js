@@ -69,7 +69,7 @@
       prof: {
         xp: 0, created: t, started: { 1: t }, read: {}, days: {}, newDay: { d: "", n: 0 }, concepts: {}, mistakes: [], badges: {}, writing: [], bosses: {},
         stats: { sessions: 0, answers: 0, correct: 0, genderOk: 0, bestCombo: 0, perfect: 0, writes: 0, bossWins: 0, early: 0, night: 0, art: 0, artOk: 0 },
-        settings: { newPerDay: 8, sessionLen: 15, goal: 60, autoSay: true, strictCaps: false, voiceName: "", voiceRate: 0.95, artScope: "met", artSize: 20, artAuto: true },
+        settings: { sessionLen: 15, goal: 60, autoSay: true, strictCaps: false, voiceName: "", voiceRate: 0.95, artScope: "met", artSize: 20, artAuto: true },
       },
     };
   }
@@ -589,7 +589,6 @@
   const todayK = () => E.dayKey(Date.now());
   const dayRec = (k = todayK()) => S.prof.days[k] || (S.prof.days[k] = { xp: 0, n: 0, ok: 0 });
   const todayXP = () => (S.prof.days[todayK()] || {}).xp || 0;
-  const newToday = () => (S.prof.newDay.d === todayK() ? S.prof.newDay.n : 0);
   function streak() {
     const has = (d) => ((S.prof.days[E.dayKey(d.getTime())] || {}).xp || 0) > 0;
     const cur = new Date(); cur.setHours(12, 0, 0, 0);
@@ -801,14 +800,11 @@
     return `<div class="heat" role="img" aria-label="Daily XP for the last ${weeks} weeks">${cells}</div>` +
       `<div class="heat-legend"><span>Less</span>${[0, 1, 2, 3, 4].map((l) => `<i class="l${l}"></i>`).join("")}<span>More</span><span style="margin-left:auto">Darkest = ${goal * 2}+ XP</span></div>`;
   }
-  const chapterPlan = (u, more = false) => E.buildChapter(ctx(), u, S.prof.settings, newToday(), Date.now(), more);
-  const reviewPlan = () => E.buildReview(ctx(), S.prof.settings, newToday(), Date.now());
-  function chapterAction(U, primary, plan = chapterPlan(U.u)) {
-    const cls = primary ? " btn-primary" : "";
-    if (!S.prof.read[U.u]) return `<button class="btn${cls}" data-act="lesson" data-u="${U.u}">Read the lesson · ${U.min} min ${I.arrow}</button>`;
-    if (plan.length) return `<button class="btn${cls}" data-act="chapter-practice" data-u="${U.u}">Practise this chapter ${I.arrow}</button>`;
-    return `<button class="btn${cls}" data-act="chapter-practice" data-u="${U.u}" data-more="1">Learn extra cards in this chapter</button>`;
-  }
+  const chapterPlan = (u) => E.buildChapter(ctx(), u, S.prof.settings, Date.now());
+  const reviewPlan = () => E.buildReview(ctx(), S.prof.settings, Date.now());
+  const practiseBtn = (U, label = "Practise this chapter") => `<button class="btn btn-primary" data-act="chapter-practice" data-u="${U.u}">${label} ${I.arrow}</button>`;
+  const lessonBtn = (U) => (S.prof.read[U.u] ? `<button class="link" data-act="lesson" data-u="${U.u}">Revisit the lesson</button>` :
+    `<button class="btn" data-act="lesson" data-u="${U.u}">Read the lesson · ${U.min} min</button>`);
   function chapterTry(U) {
     const ch = C.CHAPTERS[U.u];
     return `<div class="chapter-try">
@@ -828,16 +824,14 @@
     const U = E.courseUnit(cx), CL = curLevel(U);
     const lv = level(S.prof.xp);
     const g = S.prof.settings.goal, tx = todayXP(), st = streak();
-    const ch = U && C.CHAPTERS[U.u], batch = U ? chapterPlan(U.u) : [];
+    const ch = U && C.CHAPTERS[U.u], left = U ? E.unitNew(cx, U.u).length : 0;
     const hero = U ?
       `<div class="eyebrow">${CL.id} · ${esc(CL.story)} · Chapter ${U.u}</div>
         <h1>${esc(ch.title)}</h1><p class="muted">${esc(ch.scene)}</p>
         <p><b>Your goal:</b> ${esc(ch.mission)}</p>
-        <p class="muted small">${!S.prof.read[U.u] ? `Start with ${esc(U.de)}: ${esc(U.en)}.` :
-          batch.length ? `${E.unitNew(cx, U.u).length} new cards left in this chapter. This session stays on Unit ${U.u}.` :
-          "You've hit today's new-card goal. Carry on tomorrow, or choose an extra round."}</p>
-        <div class="hero-actions">${chapterAction(U, !S.prof.read[U.u] || !!batch.length, batch)}
-          ${S.prof.read[U.u] ? `<button class="link" data-act="lesson" data-u="${U.u}">Revisit the lesson</button>` : ""}
+        <p class="muted small">${esc(U.de)}: ${esc(U.en)}. ${left} new card${left === 1 ? "" : "s"} left, then on to the next chapter.</p>
+        <div class="hero-actions">${practiseBtn(U)}
+          ${lessonBtn(U)}
         </div>` :
       `<h1>End of the story</h1><p class="muted">There’s no next chapter. Keep your German fresh with review, or revisit any chapter on the path.</p>
         <div class="hero-actions"><button class="btn btn-primary" data-act="nav" data-v="path">Explore the path ${I.arrow}</button></div>`;
@@ -953,8 +947,7 @@
   function viewLesson() {
     const U = unitByN(UI.lessonU) || C.UNITS[0];
     const L = levelOf(U.u), ch = C.CHAPTERS[U.u], cx = ctx();
-    const left = E.unitNew(cx, U.u).length, batch = left ? chapterPlan(U.u) : [];
-    const more = left && !batch.length;
+    const left = E.unitNew(cx, U.u).length;
     const toc = U.lesson.map((s) => `<button data-act="toc" data-a="${s.id}">${esc(s.h)}</button>`).join("");
     const secs = U.lesson.map((s) => `<section class="lesson-sec prose" id="sec-${s.id}"><h2>${esc(s.h)}</h2>${s.html}</section>`).join("");
     const nextU = unitByN(U.u + 1);
@@ -968,8 +961,8 @@
         ${secs}
         <div class="lesson-foot">
           <div class="row">
-            ${left ? `<button class="btn ${more ? "" : "btn-primary"}" data-act="chapter-practice" data-u="${U.u}" ${more ? 'data-more="1"' : ""}>${more ? "Learn extra cards in this chapter" : `Practise this chapter ${I.arrow}`}</button>
-              <span class="muted small">${more ? "You've hit today's new-card goal." : `Only words and grammar from Unit ${U.u}.`}</span>` :
+            ${left ? `${practiseBtn(U)}
+              <span class="muted small">Only words and grammar from Unit ${U.u}.</span>` :
               (CAT.byUnit[U.u] || []).some((id) => S.cards[id] && S.cards[id].s !== "new" && !S.cards[id].sus) ?
                 `<button class="btn" data-act="extra" data-u="${U.u}">Practise this chapter again</button>` : ""}
           </div>
@@ -988,7 +981,7 @@
     const t = Date.now(), cx = ctx();
     let items = [];
     if (mode === "review") items = reviewPlan().items;
-    else if (mode === "chapter") items = chapterPlan(opts.unit, opts.more);
+    else if (mode === "chapter") items = chapterPlan(opts.unit);
     else if (mode === "extra") items = E.buildExtra(cx, opts.unit == null ? null : opts.unit, 12);
     else if (mode === "drill") items = E.buildDrill(opts.concept, 10);
     else if (mode === "art") items = E.buildArticles(cx, opts.scope, opts.size, t);
@@ -996,7 +989,8 @@
       toast(mode === "art" ? "There are no nouns in this deck yet. Pick another deck." : mode === "extra" ? "No active cards to practise yet. Start a chapter to meet some new cards." : "Nothing to practise right now.");
       return;
     }
-    if (mode === "chapter") selectChapter(opts.unit, true);
+    // starting from the lesson page counts as having read it; starting from Today or a summary doesn't
+    if (mode === "chapter") selectChapter(opts.unit, UI.view === "lesson" && UI.lessonU === opts.unit);
     clearTimeout(RT.autoT);
     UI.session = { mode, concept: opts.concept || null, unit: opts.unit == null ? null : opts.unit, scope: opts.scope || null, items, base: items.length, pos: 0, xp: 0, combo: 0, maxCombo: 0,
       answered: 0, correct: 0, wrong: 0, almost: 0, requeues: 0, introduced: [], results: [], started: t };
@@ -1364,7 +1358,7 @@
       U ? (left ? "Chapter practice saved" : "Chapter practice complete") : "Session done";
     const sub = s.mode === "drill" ? (s.drillWon ? `${esc(conceptLabel)}: ${s.correct} of ${s.answered}. +30 XP bonus.` : `${esc(conceptLabel)}: ${s.correct} of ${s.answered}. You need 8 of 10. Read the explanations below, then try again.`) :
       `${s.introduced.length ? `${s.introduced.length} new card${s.introduced.length === 1 ? "" : "s"} met. ` : ""}Your answers are saved, and each card is scheduled for its next review.`;
-    const plan = reviewPlan(), batch = U && left ? chapterPlan(U.u) : [];
+    const plan = reviewPlan();
     // one row per card: the latest wrong answer, and how often it was missed
     const mist = [], byKey = new Map();
     for (const r of s.results) {
@@ -1387,11 +1381,11 @@
           <div class="kpi"><b>${s.maxCombo}</b><span>best run</span></div>
         </div>
         ${s.newBadges && s.newBadges.length ? `<div><div class="eyebrow" style="margin:8px 0">New badge${s.newBadges.length > 1 ? "s" : ""}</div><div class="badges">${s.newBadges.map((b) => stamp(b)).join("")}</div></div>` : ""}
-        ${U ? (left ? `<p class="muted small">${left} new card${left === 1 ? "" : "s"} left in this chapter.${batch.length ? "" : " Come back tomorrow for the next round."}</p>` :
+        ${U ? (left ? `<p class="muted small">${left} new card${left === 1 ? "" : "s"} left in this chapter.</p>` :
           `${chapterTry(U)}${next ? `<p class="muted small"><b>Next:</b> Chapter ${next.u} · ${esc(C.CHAPTERS[next.u].title)}</p>` : `<p class="muted small">You've reached the end of the story. You can keep reviewing or revisit a chapter on the path.</p>`}`) : ""}
         <div class="row" style="margin-top:6px">
-          ${U && left && batch.length ? chapterAction(U, true, batch) : U && !left && next ? chapterAction(next, true) : ""}
-          <button class="btn ${U && (left ? batch.length : next) ? "" : "btn-primary"}" data-act="nav" data-v="home">Back to today</button>
+          ${U && left ? practiseBtn(U) : U && next ? practiseBtn(next, `Continue to Chapter ${next.u}`) + lessonBtn(next) : ""}
+          <button class="btn ${U && (left || next) ? "" : "btn-primary"}" data-act="nav" data-v="home">Back to today</button>
           ${plan.items.length ? `<button class="btn" data-act="start">Spaced review (${plan.items.length})</button>` : ""}
           ${s.mode === "drill" && !s.drillWon ? `<button class="btn" data-act="drill" data-c="${esc(s.concept)}">Try the drill again</button>` : ""}
           ${!U && s.mode !== "drill" && weak[0] ? `<button class="btn" data-act="drill" data-c="${esc(weak[0].id)}">Drill: ${esc(weak[0].label)}</button>` : ""}
@@ -1864,7 +1858,6 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
         <div class="badges">${BADGES.map((b) => stamp(b, !p.badges[b.id])).join("")}</div></section>
       <section class="sheet pad stack"><div class="card-h"><h2>Settings</h2></div>
         <div class="settings">
-          <div class="field"><label for="set-new">New cards per day</label><select id="set-new" data-set="newPerDay">${opt("newPerDay", [3, 5, 8, 12, 20])}</select><span class="help">Fewer new cards means fewer reviews later.</span></div>
           <div class="field"><label for="set-len">Session length</label><select id="set-len" data-set="sessionLen">${opt("sessionLen", [10, 15, 25, 40], ["10 cards", "15 cards", "25 cards", "40 cards"])}</select><span class="help">Cards you miss come back within the session too.</span></div>
           ${voiceFields(set)}
           <div class="field"><label for="set-goal">Daily goal</label><select id="set-goal" data-set="goal">${opt("goal", [30, 60, 100, 150], ["30 XP · relaxed", "60 XP · regular", "100 XP · serious", "150 XP · intense"])}</select></div>
@@ -2046,8 +2039,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     "chapter-practice": (el) => {
       const u = +el.dataset.u;
       if (!unitByN(u)) return;
-      if (!S.prof.read[u] && !(UI.view === "lesson" && UI.lessonU === u)) ACTIONS.lesson(el);
-      else startSession("chapter", { unit: u, more: el.dataset.more === "1" });
+      startSession("chapter", { unit: u });
     },
     extra: (el) => startSession("extra", { unit: el.dataset.u ? +el.dataset.u : null }),
     drill: (el) => startSession("drill", { concept: el.dataset.c }),
