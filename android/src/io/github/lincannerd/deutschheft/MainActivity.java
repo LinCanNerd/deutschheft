@@ -5,6 +5,8 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.media.AudioManager;
 import android.net.Uri;
@@ -24,11 +26,16 @@ import android.webkit.WebViewClient;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.security.cert.CertificateFactory;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.Map;
@@ -37,7 +44,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Shows the Deutschheft web app from the APK's own files. The app has no internet permission.
+ * Shows the Deutschheft web app from the APK's own files, or from newer ones that WebUpdate got from GitHub. That download is the
+ * only thing the app uses the internet for; the page itself has no network access.
  * The page talks to this class through window.DeutschheftAndroid (see ANDROID in app.js), and gets the saved voice clips
  * from /speech?t=<text>. /sync-file is the progress file shared with the laptop: a document the user picked, usually in Google
  * Drive, whose own app does the transfer.
@@ -46,6 +54,10 @@ public class MainActivity extends Activity {
     // Reserved by Google for in-app content, so it never belongs to a real site. Progress is stored per address: don't change it.
     private static final String HOST = "appassets.androidplatform.net";
     private static final String CLIP_RATE = "-5%"; // the "Natural" speed the clips were made at; part of their file name
+    private static final String UPDATE_URL = "https://github.com/LinCanNerd/deutschheft/releases/download/phone-update/update.bin";
+    // Raise this when the web files start to need something new from this class. Phones with an older APK then skip them.
+    private static final int WRAPPER_LEVEL = 1;
+    private static final long CHECK_EVERY_MS = 60 * 60 * 1000;
     private static final int OPEN_FILE = 1, SAVE_FILE = 2, SYNC_FILE = 3;
     private static final int READ_WRITE = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
 
@@ -55,6 +67,10 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> openCallback;
     private String saveText;
     private SharedPreferences prefs; // "sync": address of the picked sync file
+    private WebUpdate update;
+    private volatile long lastCheck;
+    private boolean picking; // a file picker is open: its result has to reach this page, so don't reload
+    private final ExecutorService updater = Executors.newSingleThreadExecutor();
     private final ExecutorService writer = Executors.newSingleThreadExecutor(); // Drive can be slow, so not on the page's thread
 
     @Override
@@ -72,11 +88,55 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false); // answers are read aloud by themselves
         s.setAllowFileAccess(false);
+        s.setBlockNetworkLoads(true); // everything comes from shouldInterceptRequest
         web.addJavascriptInterface(new Bridge(), "DeutschheftAndroid");
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         setContentView(web);
+        update = openUpdate();
+        update.begin();
         web.loadUrl("https://" + HOST + "/index.html");
+    }
+
+    @SuppressWarnings("deprecation") // the newer calls need Android 9
+    private WebUpdate openUpdate() {
+        try {
+            PackageInfo app = getPackageManager().getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES);
+            InputStream certificate = new ByteArrayInputStream(app.signatures[0].toByteArray());
+            return new WebUpdate(new File(getFilesDir(), "web"), CertificateFactory.getInstance("X.509").generateCertificate(certificate).getPublicKey(),
+                    app.versionCode, WRAPPER_LEVEL);
+        } catch (PackageManager.NameNotFoundException | GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Each time the app is opened: use an update that is already here, otherwise look for one, at most once an hour. */
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (picking) return;
+        if (update.ready()) useUpdate();
+        else if (lastCheck == 0 || System.currentTimeMillis() - lastCheck > CHECK_EVERY_MS) updater.execute(() -> lookForUpdate());
+    }
+
+    private String lookForUpdate() {
+        try {
+            int found = update.check(new URL(UPDATE_URL));
+            lastCheck = System.currentTimeMillis();
+            return found == WebUpdate.READY ? "ready" : found == WebUpdate.NEEDS_APK ? "apk" : "latest";
+        } catch (IOException | RuntimeException e) {
+            Log.w("Deutschheft", "no update: " + e); // usually offline; the next start tries again
+            return "offline";
+        }
+    }
+
+    /** Reloads the page with the new files, unless the user is in the middle of something. Then the next start does it. */
+    private void useUpdate() {
+        web.evaluateJavascript("!!(window.deutschheftIdle && deutschheftIdle())", idle -> {
+            if (!"true".equals(idle)) return;
+            update.begin();
+            web.reload();
+        });
     }
 
     /** German from the phone's speech engine, for text without a clip. Prefers the best voice that works offline. */
@@ -110,6 +170,25 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void stopSpeech() {
             tts.stop();
+        }
+
+        /** Version of the web files in use: minutes since 1970. */
+        @JavascriptInterface
+        public String version() {
+            return String.valueOf(update.version());
+        }
+
+        /** Looks for an update now. Calls deutschheftUpdate("latest", "apk" or "offline"), or loads the new version. */
+        @JavascriptInterface
+        public void checkUpdate() {
+            updater.execute(() -> {
+                String found = lookForUpdate();
+                runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (found.equals("ready")) useUpdate();
+                    else web.evaluateJavascript("window.deutschheftUpdate && deutschheftUpdate('" + found + "')", null);
+                });
+            });
         }
 
         /** Name of the picked sync file, or "" when there is none. */
@@ -209,6 +288,7 @@ public class MainActivity extends Activity {
     private boolean open(Intent intent, int code) {
         try {
             startActivityForResult(intent, code);
+            picking = true;
             return true;
         } catch (ActivityNotFoundException e) {
             toast("No file manager found on this phone.");
@@ -218,6 +298,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
+        picking = false;
         Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
         if (code == OPEN_FILE && openCallback != null) {
             openCallback.onReceiveValue(uri == null ? null : new Uri[] {uri});
@@ -268,6 +349,27 @@ public class MainActivity extends Activity {
             return path.equals("sync-file") ? readSyncFile() : asset(path);
         }
 
+        /** Downloaded files have to prove that they start. If they don't, go back to the ones in the APK. */
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            if (update.active()) checkStarted(true);
+        }
+
+        private void checkStarted(boolean again) {
+            if (isDestroyed()) return;
+            web.evaluateJavascript("!!window.deutschheftStarted", started -> {
+                if ("true".equals(started)) {
+                    update.confirm();
+                } else if (again) {
+                    web.postDelayed(() -> checkStarted(false), 3000);
+                } else {
+                    Log.w("Deutschheft", "update " + update.version() + " doesn't start");
+                    update.reject();
+                    web.reload();
+                }
+            });
+        }
+
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             if (HOST.equals(request.getUrl().getHost())) return false;
@@ -282,7 +384,8 @@ public class MainActivity extends Activity {
 
     private WebResourceResponse asset(String path) {
         try {
-            InputStream in = getAssets().open(path);
+            File newer = update.file(path);
+            InputStream in = newer != null ? new FileInputStream(newer) : getAssets().open(path);
             String type = path.substring(path.lastIndexOf('.') + 1);
             switch (type) {
                 case "html": return new WebResourceResponse("text/html", "utf-8", in);
@@ -342,6 +445,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        updater.shutdown();
         tts.shutdown();
         web.destroy();
         super.onDestroy();

@@ -53,7 +53,7 @@ The optional tools are downloaded once by `--with-tools` (or `python3 local_tool
 
 ## Android app
 
-A real app for your phone that works fully offline. It has no internet permission, so your progress stays on the phone.
+A real app for your phone that works fully offline. It only uses the internet to download new words, lessons and fixes from this repo's GitHub release; your progress stays on the phone.
 
 ```sh
 python3 build_apk.py --setup            # once: Android build tools and a Java compiler, about 130 MB (needs Java and unzip)
@@ -63,7 +63,8 @@ adb install -r dist/deutschheft.apk     # or copy the file to the phone and open
 
 - **Voice**: the natural voice clips saved on this computer (`~/.local/share/deutschheft/speech`) are packed into the app. Text without a clip is read by the phone's own German voice. To cover more of the course, run `python3 pregenerate_speech.py` first (it sends the texts to Microsoft), then build again. `--no-speech` makes a small APK without clips.
 - **Progress**: stays on the phone unless you turn on the sync below. Without it, move progress with **Progress → Your data**: save a backup file on one side, load it on the other and choose **Combine both**.
-- **Updates**: build again and install over the old app; your progress stays. This only works with the same signing key, which is made on the first build and kept in `~/.local/share/deutschheft/android/`. Keep a copy of that folder.
+- **Updates**: after committing and pushing, run `python3 publish_update.py`. It puts the web files, signed with the app's key, on the GitHub release `phone-update`. The phone looks for it when you open the app online, and uses it the next time you open the app (or right away with **Progress → Check for updates**). If an update doesn't start, the app goes back to the files it was installed with.
+- **New APK**: only needed for changes in `android/` or new voice clips. Build again and install over the old app; your progress stays. This only works with the same signing key, which is made on the first build and kept in `~/.local/share/deutschheft/android/`. Keep a copy of that folder.
 - **Don't publish the APK**: it contains Microsoft's voice audio, meant for your own use.
 
 `android/` holds the wrapper: one activity that shows the web app and connects it to the phone's voice, files and Back button. The phone layout is in `index.html` (`max-width: 640px`), so phone browsers get it too.
@@ -81,7 +82,7 @@ Then on the phone: **Progress → Your data → Choose the sync file…**, open 
 
 Each side combines the file with its own progress before writing, so neither overwrites the other, and studying offline is fine: it catches up at the next connection. They sync when the app opens, when you come back to it, while you study and when you leave. If you study on both on the same day *before* they have synced, only the higher XP of that day counts; your card reviews are all kept. **Reset all progress** resets both.
 
-The laptop uses `rclone` and can only see the file it created, not the rest of your Drive. The phone app has no internet permission; Android's Google Drive app does the transfer. `drive_sync.py` explains what to do if rclone's shared Google sign-in gets too slow after 1 April 2027.
+The laptop uses `rclone` and can only see the file it created, not the rest of your Drive. On the phone, Android's Google Drive app does the transfer. `drive_sync.py` explains what to do if rclone's shared Google sign-in gets too slow after 1 April 2027.
 
 ### Other devices
 

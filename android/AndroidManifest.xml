@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No INTERNET permission on purpose: the course, the voice clips and your progress all stay on the phone. -->
+<!-- INTERNET is only for downloading newer web files from GitHub (WebUpdate.java). The course works offline, and your progress stays on the phone. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="io.github.lincannerd.deutschheft">
+    <uses-permission android:name="android.permission.INTERNET" />
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>

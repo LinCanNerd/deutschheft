@@ -1894,6 +1894,9 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
         <p class="small muted">A backup file holds your card schedules, XP, badges and personal cards. Load one from another device or the hosted version to keep your progress here. You can combine it with progress already on this device.</p>
         <div class="row"><button class="btn btn-sm" data-act="export-file">${IN_CLAUDE || ANDROID ? "Save" : "Download"} backup file</button><button class="btn btn-sm" data-act="import-file">Load backup file…</button><button class="btn btn-sm btn-ghost" data-act="backup-copy">Copy as text</button><button class="btn btn-sm btn-ghost" data-act="restore-open">Paste text</button><input type="file" id="imp" accept=".json,application/json" hidden></div>
       </div>
+      ${ANDROID ? `<div class="stack" style="gap:8px">${h3("App updates")}
+        <p class="small muted">Version of ${new Date(ANDROID.version() * 60000).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}. New words, lessons and fixes arrive by themselves when you open the app online. Updates don't touch your progress.</p>
+        <div class="row"><button class="btn btn-sm" data-act="update-check">Check for updates</button></div></div>` : ""}
       <div class="row"><span style="flex:1"></span><button class="btn btn-ghost btn-danger btn-sm" data-act="reset-open">Reset all progress</button></div>
     </section>`;
   }
@@ -2022,6 +2025,12 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
   function showCurrentUnit() {
     const el = $(".unit.current");
     if (el && el.getBoundingClientRect().bottom > window.innerHeight - 80) el.scrollIntoView({ block: "center" });
+  }
+  // The Android app loads downloaded updates by itself (WebUpdate.java), but never in the middle of a session or a text.
+  if (ANDROID) {
+    window.deutschheftIdle = () => !UI.drawer && UI.view !== "session" && UI.view !== "write";
+    window.deutschheftUpdate = (found) => toast({ latest: "You have the latest version.", offline: "Couldn't reach GitHub. Try again when you're online.",
+      apk: "There's a newer version that needs a new APK. Build it on your laptop and install it." }[found]);
   }
   // Android's Back button: close the open sheet, else end the session, else go up a level. False on Today, where Back leaves the app.
   if (ANDROID) window.deutschheftBack = () => {
@@ -2183,6 +2192,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
     "lesson-ask": (el) => askLesson(+el.dataset.u),
     "backup-copy": () => copyText(JSON.stringify(S), "Backup copied. Paste it somewhere safe.", { type: "backup" }),
     "restore-open": () => { UI.drawer = { type: "restore" }; renderDrawer(); },
+    "update-check": () => { toast("Looking for an update…"); ANDROID.checkUpdate(); },
     "sync-pick": () => ANDROID.pickSyncFile(),
     "sync-now": () => { SyncFile.run(); toast("Syncing…"); },
     "sync-off": () => { ANDROID.forgetSyncFile(); SyncFile.on = false; toast("Stopped syncing. Your progress stays on this phone."); render(); },
@@ -2309,6 +2319,7 @@ Answer in plain English in under 170 words, with 1–3 short German examples wri
       try { prepare(); } catch (e) { UI.session = null; UI.view = "home"; }
     }
     render();
+    window.deutschheftStarted = true; // the Android app drops an update that doesn't get this far
     initCloud();
     const tools = LocalTools.load();
     if (!IN_CLAUDE) {
